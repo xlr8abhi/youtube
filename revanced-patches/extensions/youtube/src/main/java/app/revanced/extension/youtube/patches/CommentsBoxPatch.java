@@ -1,12 +1,22 @@
 package app.revanced.extension.youtube.patches;
 
 import android.app.Activity;
-import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.lang.ref.WeakReference;
@@ -37,14 +47,15 @@ public class CommentsBoxPatch {
     public static final int HEIGHT = GAP + PILL_HEIGHT;
     private static final String COMMENTS_PANEL_ID = "comment-item-section";
     private static final String DISABLED = "Comments disabled";
-    private static final int DISABLED_COLOR = 0xFF717171;
+    private static final String DISABLED_LABEL = "Disabled";
+    private static final int MUTED_COLOR = 0xFF717171;
     private static final Pattern VIDEO_ID =
             Pattern.compile("metadata-carousel-index-entity-([A-Za-z0-9_-]{11})");
     private static final Map<String, String> labels = new ConcurrentHashMap<>();
     private static final Runnable REFRESH = new Runnable() {
         @Override
         public void run() {
-            TextView view = box.get();
+            LinearLayout view = box.get();
             if (view == null || view.getVisibility() != View.VISIBLE) return;
             refreshLabel(view);
             view.postDelayed(this, 500);
@@ -53,7 +64,8 @@ public class CommentsBoxPatch {
     private static final int MARGIN = 36;
 
     private static WeakReference<View> anchor = new WeakReference<>(null);
-    private static WeakReference<TextView> box = new WeakReference<>(null);
+    private static WeakReference<LinearLayout> box = new WeakReference<>(null);
+    private static WeakReference<TextView> labelView = new WeakReference<>(null);
     private static final Map<Object, Boolean> panelControllers = new WeakHashMap<>();
     private static int top;
     private static boolean observing;
@@ -78,20 +90,38 @@ public class CommentsBoxPatch {
                 });
             }
 
-            TextView current = box.get();
+            LinearLayout current = box.get();
             if (current == null || current.getParent() != root) {
-                current = new TextView(root.getContext());
-                current.setText("Comments");
-                current.setTextColor(Color.WHITE);
-                current.setTextSize(15);
+                DisplayMetrics metrics = root.getResources().getDisplayMetrics();
+                int iconSize = dp(metrics, 18);
+                int iconGap = dp(metrics, 8);
+
+                current = new LinearLayout(root.getContext());
+                current.setOrientation(LinearLayout.HORIZONTAL);
                 current.setGravity(Gravity.CENTER);
                 GradientDrawable background = new GradientDrawable();
                 background.setColor(0xFF212121);
                 background.setCornerRadius(PILL_HEIGHT / 2f);
                 current.setBackground(background);
                 current.setOnClickListener(v -> openComments());
+
+                ImageView icon = new ImageView(root.getContext());
+                icon.setImageDrawable(new CommentIconDrawable(metrics, MUTED_COLOR));
+                icon.setContentDescription("Comments");
+                current.addView(icon, new LinearLayout.LayoutParams(iconSize, iconSize));
+
+                TextView text = new TextView(root.getContext());
+                text.setTextColor(MUTED_COLOR);
+                text.setTextSize(15);
+                text.setVisibility(View.GONE);
+                LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                textParams.leftMargin = iconGap;
+                current.addView(text, textParams);
+
                 root.addView(current);
                 box = new WeakReference<>(current);
+                labelView = new WeakReference<>(text);
             }
 
             FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
@@ -141,25 +171,102 @@ public class CommentsBoxPatch {
             return true;
         }
 
-        String label = "Comments";
+        String label = "";
         // Protobuf: string "Comments" (length 8), then field 2 with the count.
         int title = data.indexOf("\u0008Comments\u0012");
         if (title >= 0) {
             int start = title + 11;
             int length = start <= data.length() ? data.charAt(start - 1) : 0;
             if (length > 0 && start + length <= data.length()) {
-                label += "  " + new String(buffer, start, length, StandardCharsets.UTF_8);
+                label = new String(buffer, start, length, StandardCharsets.UTF_8);
             }
         }
         labels.put(videoId, label);
         return true;
     }
 
-    private static void refreshLabel(TextView view) {
-        String label = labels.get(VideoInformation.getVideoId());
-        if (label == null) label = "Comments";
-        if (!label.contentEquals(view.getText())) view.setText(label);
-        view.setTextColor(label.equals(DISABLED) ? DISABLED_COLOR : Color.WHITE);
+    private static void refreshLabel(View container) {
+        TextView view = labelView.get();
+        if (view == null) return;
+        String raw = labels.get(VideoInformation.getVideoId());
+        String display = raw == null ? "" : (raw.equals(DISABLED) ? DISABLED_LABEL : raw);
+        if (!display.contentEquals(view.getText())) view.setText(display);
+        view.setTextColor(MUTED_COLOR);
+        view.setVisibility(display.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private static int dp(DisplayMetrics metrics, float value) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, metrics));
+    }
+
+    /** Outlined speech-bubble icon matching the muted pill style. */
+    private static final class CommentIconDrawable extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final RectF body = new RectF();
+        private final float stroke;
+        private final float radius;
+        private final float tailHeight;
+        private final float tailWidth;
+
+        CommentIconDrawable(DisplayMetrics metrics, int color) {
+            stroke = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1.6f, metrics);
+            radius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 3.0f, metrics);
+            tailHeight = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 3.5f, metrics);
+            tailWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4.0f, metrics);
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            float half = stroke / 2f;
+            float left = getBounds().left + half;
+            float top = getBounds().top + half;
+            float right = getBounds().right - half;
+            float bottom = getBounds().bottom - half - tailHeight;
+
+            body.set(left, top, right, bottom);
+            float tailLeft = left + radius + stroke;
+            float tailTipX = tailLeft;
+            float tailTipY = getBounds().bottom - half;
+            float tailRight = tailLeft + tailWidth;
+
+            path.reset();
+            path.moveTo(left + radius, top);
+            path.lineTo(right - radius, top);
+            path.quadTo(right, top, right, top + radius);
+            path.lineTo(right, bottom - radius);
+            path.quadTo(right, bottom, right - radius, bottom);
+            path.lineTo(tailRight, bottom);
+            path.lineTo(tailTipX, tailTipY);
+            path.lineTo(tailLeft, bottom);
+            path.lineTo(left + radius, bottom);
+            path.quadTo(left, bottom, left, bottom - radius);
+            path.lineTo(left, top + radius);
+            path.quadTo(left, top, left + radius, top);
+            path.close();
+
+            canvas.drawPath(path, paint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            paint.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter colorFilter) {
+            paint.setColorFilter(colorFilter);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
     }
 
     /**
