@@ -36,6 +36,7 @@ cd ~/Projects/youtube
 /snap/android-studio/256/jbr/bin/java -jar revanced-cli-6.0.0-all.jar patch \
   -p revanced-patches/patches/build/libs/patches-6.1.0.rvp \
   -b \
+  -e "Enable Android debugging" \
   -o youtube-patched.apk \
   'com.google.android.youtube_20.40.45-1557278144_minAPI28(arm64-v8a,armeabi-v7a,x86,x86_64)(nodpi)_apkmirror.com.apk'
 ```
@@ -103,11 +104,24 @@ cd ~/Projects/youtube
 - **Root Cause:** `extractChannelId` required a non-ID byte after the channel ID. These cards have no `/@handle` field, so the ID is followed by a field tag that is the ASCII digit `2`.
 - **Fix:** Recognize the ID by its protobuf length byte (24) in front of it. Temporary `miss.log` logging removed.
 
-### Issue 12: Comments pill & bottom player shifted up 144px after minimize → expand or non-watch launch
-- **Symptom:** On `1080x2392` (`480dpi`), after starting on a non-watch tab, minimizing to miniplayer → expanding, or sometimes switching apps, `next_gen_watch_container_layout` ended at `2248` (`panel.bottom = 2248`), leaving a `144px` empty strip below the comments pill.
+### Issue 12: Comments pill (since replaced) & bottom player shifted up 144px after minimize → expand or non-watch launch
+- **Symptom:** After starting on a non-watch tab, minimizing to miniplayer → expanding, or sometimes switching apps, `next_gen_watch_container_layout` ended at `2248` (`panel.bottom = 2248`), leaving a `144px` empty strip below the comments pill.
 - **Why inset / dimen workarounds failed:** `WindowInsets` (stable & system window bottom) reported `0`. On this device, `com.android.internal.systemui.navbar.gestural` overrides `android:dimen/navigation_bar_height` to `16.0dp` (`48px`) and `navigation_bar_frame_height` to `44.0dp` (`132px`), both smaller than the `144px` (`48dp`) gap.
 - **Root Cause:** `bottom_bar_container` (`pivot_bar`, height `144px`) has an `OnLayoutChangeListener` (`Lips` → `Lipu.b`) that broadcasts `bottom - top` to size the watch container. When `HideNavigationBarPatch.hideBar()` ran `setVisibility(View.GONE)` after the bar had been laid out once at `144px`, `View.GONE` skipped re-layout, leaving the stale `144px` height behind so `Lipu.b` never received `0`.
 - **Fix:** In `HideNavigationBarPatch.java`, set `bottom_bar_container`'s `LayoutParams.height = 0`. If its current height is `> 0`, keep it `INVISIBLE` for one layout pass (so `onLayoutChange` fires with height `0` and updates `Lipu.b`), then switch to `GONE` and remove the listener (guarded against duplicate listeners across tabs).
+
+### Issue 13: Opening comments after their card scrolled out of the list
+- **Symptom:** Tapping a custom comments control did nothing once the card was off screen, because Litho dismantles it.
+- **Fix:** Show the `comment-item-section` engagement panel through the panel controller (`Laeot`) instead of clicking the card.
+
+### Issue 14: Subscribed button only opens the notifications menu
+- **Fix:** `BottomActionBarPatch` taps the real button, hides the menu window and picks `Unsubscribe` (and the confirmation, if one is shown). If the row is not found in time, the menu is made visible again.
+- **Dark flash:** hiding the view does not hide the window's dimming, so `FLAG_DIM_BEHIND` is cleared as well.
+- **Limit:** matches the English label `Unsubscribe`.
+
+### Open: "Made for Kids" videos
+- With `visionOS` spoofing they stay buffering and never start. With spoofing off they start, but playback later fails with a playback error.
+- YouTube also turns off the miniplayer for them and pauses playback. Neither is fixed.
 
 ### Layout-rect map for the watch page (portrait, WxH, YT 20.40.45)
 `opq` fields: `c`=C() player content `[0,120][W,727]`, `d`=A() player `[0,120][W,728]`, `e`=x() panel `[0,728][W,H]`, `z`=z() `[0,H][W,H]`, `f/g/i` (y, B, kT) empty. Decompiled with jadx 1.5.7 (`~/tools/jadx`).
@@ -126,8 +140,9 @@ Move the **watch-page video player to the bottom of the screen**, just above the
 | :--- | :--- |
 | `revanced-patches/patches/src/main/kotlin/app/revanced/patches/youtube/layout/custom/BottomPlayerPatch.kt` | Bytecode patch "Bottom player" (YT 20.40.45 only). Hooks `Laeot;-><init>`, `opq.h()`, `osv.h()`, `osx.h()`, and `osu.h()`. |
 | `.../layout/custom/Fingerprints.kt` | `watchLayoutRectsUpdateMethod` (`Lopq;->h()V`), `engagementPanelRectMethod` (`Losv;->h(Lopv;)Landroid/graphics/Rect;`), `engagementPanelChildRectMethod` (`Losx;->h(Lopv;)Landroid/graphics/Rect;`), `engagementPanelSheetRectMethod` (`Losu;->h(Lopv;)Landroid/graphics/Rect;`). |
-| `revanced-patches/extensions/youtube/src/main/java/app/revanced/extension/youtube/patches/BottomPlayerPatch.java` | Runtime logic: `adjustLayoutRects(Object)` (shifts player above `CommentsBoxPatch.HEIGHT`), `getEngagementPanelRect(Rect, Rect)`, `getEngagementPanelSheetRect(Rect, Rect, int)`. |
-| `revanced-patches/extensions/youtube/src/main/java/app/revanced/extension/youtube/patches/CommentsBoxPatch.java` | Custom bottom comments pill (height `123px` + `12px` gap = `135px`) pinned flush on the bottom edge via `DecorView`, reading comment count from `video_metadata_carousel` (`WatchVideoOnlyFilter`) and toggling the `"comment-item-section"` engagement panel via `Laeot` (`I`/`O`). |
+| `revanced-patches/extensions/youtube/src/main/java/app/revanced/extension/youtube/patches/BottomPlayerPatch.java` | Runtime logic: `adjustLayoutRects(Object)` (shifts the player above `BottomActionBarPatch.getHeight()`), `getEngagementPanelRect(Rect, Rect)`, `getEngagementPanelSheetRect(Rect, Rect, int)`. |
+| `.../extension/youtube/patches/BottomActionBarPatch.java` | Moves the channel/action strip (Subscribe, Like, Share, etc.) out of the recommendation list into a fixed slot below the player. Hides Dislike, Ask and the overflow button, adds Save and Report buttons, and unsubscribes directly. |
+| `.../extension/youtube/patches/CommentsBoxPatch.java` | Comments icon and count in the player's top controls (added by `TopQualityButtonPatch`). Toggles the `comment-item-section` panel and hides the comments card from the list. |
 | `.../extension/youtube/settings/Settings.java` | `BOTTOM_PLAYER` = `revanced_bottom_player` (default true, restart needed) and `HIDE_NAVIGATION_BAR`. |
 | `.../patches/HideNavigationBarPatch.java` + 1 line in `NavigationBarPatch.navigationTabCreated` | Separate, **working** feature: hides whole bottom nav bar (`bottom_bar_container`) and zeroes its height across layout listeners (`Lips` → `Lipu.b`). |
 
@@ -137,22 +152,23 @@ Toggle without rebuild: set `revanced_bottom_player` true/false in `revanced_pre
 `NextGenWatchLayout` (`com.google.android.apps.youtube.app.watch.nextgenwatch.ui.NextGenWatchLayout`, class name is NOT obfuscated) positions the player and panels from a "layout rect" object. `oss.c()` always returns an `opq` wrapper holding 7 `Rect` fields copied from the real evaluator in `opq.h()` and then calls `U()` to notify listeners:
 `c=C()` player content, `d=A()` player, `e=x()` panel below player, `f=y()`, `g=B()`, `h=z()`, `i=kT()`.
 
-1. **Player & watch panel (`opq.h()`):** insert `invoke-static {p0}, BottomPlayerPatch->adjustLayoutRects(Object)V` right before the `U()` call in `opq.h()`. The extension shifts `c`/`d` down so the player's bottom = `e.bottom - CommentsBoxPatch.HEIGHT` (leaving `135px` for the `12px` gap + `123px` comments pill flush on the bottom screen edge), calls `CommentsBoxPatch.showAt(newBottom)`, and sets `e` to the area above the player. Only acts on the plain portrait watch page; leaves fullscreen/landscape/miniplayer alone.
-2. **Comments pill & toggle (`CommentsBoxPatch` + `Laeot`):** `WatchVideoOnlyFilter` intercepts `video_metadata_carousel` to extract the comment count (or `"Comments disabled"`) and hide the in-feed card. Tapping the pill iterates registered `Laeot` controllers: if `Laeot.I("comment-item-section")` is true (including when a child panel like replies is above it), it calls `Laeot.O("comment-item-section")` to close it; otherwise it dispatches the `"comment-item-section"` show-engagement-panel command.
+1. **Player & watch panel (`opq.h()`):** insert `invoke-static {p0}, BottomPlayerPatch->adjustLayoutRects(Object)V` right before the `U()` call in `opq.h()`. The extension shifts `c`/`d` down so the player's bottom = `e.bottom - BottomActionBarPatch.getHeight()`, calls `BottomActionBarPatch.showAt(newBottom)`, and sets `e` to the area above the player. Only acts on the plain portrait watch page; leaves fullscreen/landscape/miniplayer alone.
+2. **Comments button (`CommentsBoxPatch` + `Laeot`):** `WatchVideoOnlyFilter` passes `video_metadata_carousel` to `onCarousel`, which stores the comment count (or disabled state) and hides the in-feed card. Tapping the button closes the `comment-item-section` panel if `Laeot.I` reports it open (`Laeot.O`), otherwise dispatches the show-engagement-panel command. Disabled comments show the icon alone, in grey.
 3. **Engagement panel wrapper & child (`osv.h(opv)` / `osx.h(opv)`):** stock YouTube computed `Rect(x.left, max(0, A.top), x.right, x.bottom)` in `osv.h()` and `Rect(0, x.top - max(0, A.top), x.width(), x.bottom)` in `osx.h()`, assuming the player `A` sits above panel `x`. In bottom-player mode (`A.top >= x.bottom`), `osv.h()` collapsed `engagement_panel_wrapper` to height `0` (causing the black screen above the player on playlist videos) and `osx.h()` inverted the top to a negative coordinate. `getEngagementPanelRect(x, A)` returns `new Rect(x)` instead.
 4. **Engagement panel sheet offset (`osu.h(opv)`):** stock YouTube sets `osu.c = player.height()` (608px) so the inner `engagement_panel` sheet starts below the top player inside a full-screen wrapper. In bottom-player mode, the wrapper already sits above the player, so `getEngagementPanelSheetRect(x, A, osu.c)` subtracts `player.height()` (clamped to `>= 0`, preserving any extra downward drag offset) so the sheet fills `[0,120][W,1568]` flush above the bottom player.
 
 ### Status of the feature
-- **FIXED & VERIFIED (2026-12-23 / 2026-12-24):**
+- **Verified on device (2026-12-23 / 2026-12-24):**
   - Plain video watch page (player at bottom, controls aligned).
   - Playlist video default open (playlist panel fills `[0,120][W,1568]` flush above the bottom player, zero black gap, controls working).
   - Closing playlist panel with Back (floating `Next:` pill + info/comments/recommendations above bottom player).
   - Reopening playlist panel via the `Next:` pill (no black screen).
   - Comments engagement panel (fills space above bottom player with `Comment...` input box resting cleanly above it).
-  - Comments pill sits flush at bottom edge (`[36,2269][1044,2392]` on `1080x2392`) across: launch app → open video, Home/app switch → return, fullscreen → exit, and drag-to-miniplayer → tap to expand (Issue 12 fix).
-  - Comments pill toggle: opens comments panel on tap and closes it on re-tap (verified by user on device).
+  - The 144px bottom gap after miniplayer expand or app switch is gone (Issue 12 fix, verified with the earlier comments pill).
+  - Direct unsubscribe from the action strip, without the dark flash (Issue 14).
+  - Comments panel opens and closes on tap (verified with the earlier comments pill).
   - Temporary debug code (`dbg()`, `onWatchLayout()`, `inspectPanels()`) removed from source and `files/bottomplayer.log` deleted from device.
-- NOT TESTED: landscape rotation, Shorts, seeking via gestures, pinned info block (user wants video title/subscribe/like row pinned above the player, not scrolling — discussed, not started).
+- NOT TESTED: landscape rotation, Shorts, seeking via gestures.
 
 ### Tooling notes
 - **jadx 1.5.7** at `~/tools/jadx/bin/jadx` (run with `JAVA_HOME=/snap/android-studio/256/jbr`). Decompile one class: `jadx --no-res --single-class defpackage.opq --single-class-output out.java classesN.dex` (obfuscated classes live under `defpackage.`; try each `classesN.dex`, extracted from the stock APK into the scratchpad `dex/` folder; `NextGenWatchLayout` is in `classes4.dex`). Heavy methods may show "decompiled incorrectly"; fall back to `dexdump -d` (`~/Android/Sdk/build-tools/36.0.0/dexdump`).
@@ -187,9 +203,11 @@ All default YouTube patches succeeded cleanly, including:
 
 | Feature | Status | Target Location | Notes |
 | :--- | :--- | :--- | :--- |
-| **Bottom Video Player (One-Handed Mode)** | **Working — player, playlist/comments panels, comments pill flush & toggle verified** | `patches/.../youtube/layout/custom/BottomPlayerPatch.kt` + `extensions/youtube/.../patches/BottomPlayerPatch.java` + `CommentsBoxPatch.java` | Setting `revanced_bottom_player` (default ON). Fixed engagement/playlist panel black screen & 608px offset by hooking `osv.h`, `osx.h`, and `osu.h`. Comments pill sits flush below the player and toggles `"comment-item-section"` via `Laeot.I`/`O`. Details in **§3b**. Untested: landscape, Shorts. |
+| **Bottom Video Player (One-Handed Mode)** | **Working** | `patches/.../youtube/layout/custom/BottomPlayerPatch.kt` + `extensions/youtube/.../patches/BottomPlayerPatch.java` | Setting `revanced_bottom_player` (default ON). Details in **§3b**. Untested: landscape, Shorts. |
+| **Pinned action strip below player** | **Working** | `extensions/youtube/.../patches/BottomActionBarPatch.java` | Follows `revanced_bottom_player`. Subscribe/Subscribed toggles directly. |
+| **Comments button in player controls** | **Working** | `CommentsBoxPatch.java` + `TopQualityButtonPatch.java` | Icon and count beside the quality badge. |
 | **Hide whole bottom navigation bar** | **Done & verified** | `extensions/youtube/.../patches/HideNavigationBarPatch.java` (called from `NavigationBarPatch.navigationTabCreated`) | Setting `revanced_hide_navigation_bar` (default ON). Hides `bottom_bar_container`, zeroes `LayoutParams.height`, and keeps it `INVISIBLE` for one layout pass when height `> 0` so `Lips` → `Lipu.b` receives `0` (fixes stale 144px watch-container gap). Start page set to `LIBRARY` via prefs. |
-| **Top Quality Badge Button** | **Done & verified** | `patches/.../youtube/layout/custom/TopQualityButtonPatch.kt` + `extensions/youtube/.../patches/TopQualityButtonPatch.java` | Setting `revanced_top_quality_button` (default ON). Adds a live resolution badge (e.g. `720p`, `1080p`, `Auto`) at index 0 of `player_additional_view_container` (`[ \/  [720p]  CC  Setting ]`). Tapping opens `VideoQualityDialogButton.showVideoQualityDialog`. Long-press resets to default quality. |
+| **Top Quality Badge Button** | **Done & verified** | `patches/.../youtube/layout/custom/TopQualityButtonPatch.kt` + `extensions/youtube/.../patches/TopQualityButtonPatch.java` | Setting `revanced_top_quality_button` (default ON). Adds a live resolution badge (e.g. `720p`, `1080p`, `Auto`) to `player_additional_view_container` (`[ \/  [comments]  [720p]  CC  Setting ]`). Tapping opens `VideoQualityDialogButton.showVideoQualityDialog`. Long-press resets to default quality. |
 | **Fixed Player Height (16:9)** | **Done & verified** | `patches/.../youtube/layout/custom/FixedPlayerHeightPatch.kt` + `extensions/youtube/.../patches/FixedPlayerHeightPatch.java` | Setting `revanced_fixed_player_height` (default ON). Hooks `ond.L(float, boolean)` and `ond.Z()` to lock Flexy's portrait watch-page aspect ratio and min/max bounds (`W`, `X`) to `16:9`, preventing vertical/square/ultrawide videos from resizing the player (verified on a vertical Short pillarboxed in the fixed 16:9 bottom player). |
 | **Open Shorts in regular player** | Done (built-in) | prefs only | `revanced_shorts_player_type=REGULAR_PLAYER`. |
 | **Hide Shorts in search & recommendations** | Done (built-in) | prefs only | All 5 `revanced_hide_shorts_{home,search,subscriptions,video_description,history}=true` (unconditional `ShortsFilter` fast path). |

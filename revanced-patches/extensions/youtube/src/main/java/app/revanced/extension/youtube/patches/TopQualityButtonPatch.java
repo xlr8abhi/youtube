@@ -38,6 +38,7 @@ import kotlin.Unit;
 @SuppressWarnings("unused")
 public class TopQualityButtonPatch {
     private static final String BUTTON_TAG = "revanced_top_quality_button";
+    private static final String COMMENTS_BUTTON_TAG = "revanced_top_comments_button";
     private static WeakReference<TextView> labelRef = new WeakReference<>(null);
     private static boolean observerRegistered;
     private static boolean reordering;
@@ -47,7 +48,9 @@ public class TopQualityButtonPatch {
      */
     public static void initialize(View controlsView) {
         try {
-            if (!Settings.TOP_QUALITY_BUTTON.get()) return;
+            boolean showQuality = Settings.TOP_QUALITY_BUTTON.get();
+            boolean showComments = Settings.BOTTOM_PLAYER.get();
+            if (!showQuality && !showComments) return;
             if (controlsView == null) return;
 
             int containerId = Utils.getResourceIdentifier(
@@ -63,25 +66,46 @@ public class TopQualityButtonPatch {
                 return;
             }
 
-            if (container.findViewWithTag(BUTTON_TAG) != null) return;
-
             Context context = container.getContext();
-            FrameLayout button = createQualityButton(context);
-            container.addView(button, 0);
+            View commentsButton = container.findViewWithTag(COMMENTS_BUTTON_TAG);
+            if (showComments && commentsButton == null) {
+                commentsButton = CommentsBoxPatch.createOverlayButton(context);
+                commentsButton.setTag(COMMENTS_BUTTON_TAG);
+                container.addView(commentsButton, 0);
+            }
 
-            // Ensure the badge stays leftmost (before CC) if YouTube dynamically inserts views at index 0.
+            View qualityButton = container.findViewWithTag(BUTTON_TAG);
+            if (showQuality && qualityButton == null) {
+                qualityButton = createQualityButton(context);
+                int index = commentsButton != null ? 1 : 0;
+                container.addView(qualityButton, Math.min(index, container.getChildCount()));
+            }
+
+            final View finalComments = commentsButton;
+            final View finalQuality = qualityButton;
+            // Keep [comments, quality, CC, Settings] order if YouTube inserts views at index 0.
             container.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
                 @Override
                 public void onChildViewAdded(View parent, View child) {
-                    if (reordering || child == button) return;
-                    if (container.indexOfChild(button) > 0) {
-                        reordering = true;
-                        try {
-                            container.removeView(button);
-                            container.addView(button, 0);
-                        } finally {
-                            reordering = false;
+                    if (reordering || child == finalComments || child == finalQuality) return;
+                    reordering = true;
+                    try {
+                        int idx = 0;
+                        if (finalComments != null && finalComments.getParent() == container) {
+                            if (container.indexOfChild(finalComments) != idx) {
+                                container.removeView(finalComments);
+                                container.addView(finalComments, idx);
+                            }
+                            idx++;
                         }
+                        if (finalQuality != null && finalQuality.getParent() == container) {
+                            if (container.indexOfChild(finalQuality) != idx) {
+                                container.removeView(finalQuality);
+                                container.addView(finalQuality, idx);
+                            }
+                        }
+                    } finally {
+                        reordering = false;
                     }
                 }
 
@@ -90,15 +114,16 @@ public class TopQualityButtonPatch {
                 }
             });
 
-            if (!observerRegistered) {
-                observerRegistered = true;
-                VideoInformation.onQualityChange.addObserver((@Nullable VideoQualityInterface quality) -> {
-                    updateLabel(quality);
-                    return Unit.INSTANCE;
-                });
+            if (showQuality) {
+                if (!observerRegistered) {
+                    observerRegistered = true;
+                    VideoInformation.onQualityChange.addObserver((@Nullable VideoQualityInterface quality) -> {
+                        updateLabel(quality);
+                        return Unit.INSTANCE;
+                    });
+                }
+                updateLabel(VideoInformation.getCurrentQuality());
             }
-
-            updateLabel(VideoInformation.getCurrentQuality());
         } catch (Exception ex) {
             Logger.printException(() -> "TopQualityButtonPatch initialize failure", ex);
         }

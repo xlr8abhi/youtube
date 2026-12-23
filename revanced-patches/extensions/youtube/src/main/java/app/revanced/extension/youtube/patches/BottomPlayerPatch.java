@@ -55,8 +55,8 @@ public class BottomPlayerPatch {
 
             final int playerHeight = player.height();
             final int originalTop = player.top;
-            // The comments pill sits on the screen edge, so no navigation bar space is kept.
-            final int newBottom = panel.bottom - CommentsBoxPatch.HEIGHT;
+            // The pinned action bar strip sits on the screen edge below the player.
+            final int newBottom = panel.bottom - BottomActionBarPatch.getHeight();
             final int newTop = newBottom - playerHeight;
             if (newTop <= originalTop) return; // Not enough room.
 
@@ -66,7 +66,7 @@ public class BottomPlayerPatch {
 
             panel.top = originalTop;
             panel.bottom = newTop;
-            CommentsBoxPatch.showAt(newBottom);
+            BottomActionBarPatch.showAt(newBottom);
         } catch (Exception ex) {
             Logger.printException(() -> "adjustLayoutRects failure", ex);
         }
