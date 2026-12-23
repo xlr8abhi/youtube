@@ -123,6 +123,9 @@ cd ~/Projects/youtube
 - With `visionOS` spoofing they stay buffering and never start. With spoofing off they start, but playback later fails with a playback error.
 - YouTube also turns off the miniplayer for them and pauses playback. Neither is fixed.
 
+### Open: 360° videos play as flat video
+- No drag or motion control. ReVanced's side-effect notes say only the `Android VR` and `Android Reel` spoof clients support 360° mode, and `visionOS` does not. Not reproduced or confirmed by switching clients.
+
 ### Layout-rect map for the watch page (portrait, WxH, YT 20.40.45)
 `opq` fields: `c`=C() player content `[0,120][W,727]`, `d`=A() player `[0,120][W,728]`, `e`=x() panel `[0,728][W,H]`, `z`=z() `[0,H][W,H]`, `f/g/i` (y, B, kT) empty. Decompiled with jadx 1.5.7 (`~/tools/jadx`).
 
@@ -206,6 +209,7 @@ All default YouTube patches succeeded cleanly, including:
 | **Bottom Video Player (One-Handed Mode)** | **Working** | `patches/.../youtube/layout/custom/BottomPlayerPatch.kt` + `extensions/youtube/.../patches/BottomPlayerPatch.java` | Setting `revanced_bottom_player` (default ON). Details in **§3b**. Untested: landscape, Shorts. |
 | **Pinned action strip below player** | **Working** | `extensions/youtube/.../patches/BottomActionBarPatch.java` | Follows `revanced_bottom_player`. Subscribe/Subscribed toggles directly. |
 | **Comments button in player controls** | **Working** | `CommentsBoxPatch.java` + `TopQualityButtonPatch.java` | Icon and count beside the quality badge. |
+| **Lock portrait orientation** | **Done & verified** | `patches/.../youtube/layout/custom/LockPortraitPatch.kt` + `extensions/youtube/.../patches/LockPortraitPatch.java` | Setting `revanced_lock_portrait` (default ON, no menu entry). Replaces the app's `setRequestedOrientation` calls and turns device-following requests into portrait. Explicit landscape (fullscreen button) is unchanged. |
 | **Hide whole bottom navigation bar** | **Done & verified** | `extensions/youtube/.../patches/HideNavigationBarPatch.java` (called from `NavigationBarPatch.navigationTabCreated`) | Setting `revanced_hide_navigation_bar` (default ON). Hides `bottom_bar_container`, zeroes `LayoutParams.height`, and keeps it `INVISIBLE` for one layout pass when height `> 0` so `Lips` → `Lipu.b` receives `0` (fixes stale 144px watch-container gap). Start page set to `LIBRARY` via prefs. |
 | **Top Quality Badge Button** | **Done & verified** | `patches/.../youtube/layout/custom/TopQualityButtonPatch.kt` + `extensions/youtube/.../patches/TopQualityButtonPatch.java` | Setting `revanced_top_quality_button` (default ON). Adds a live resolution badge (e.g. `720p`, `1080p`, `Auto`) to `player_additional_view_container` (`[ \/  [comments]  [720p]  CC  Setting ]`). Tapping opens `VideoQualityDialogButton.showVideoQualityDialog`. Long-press resets to default quality. |
 | **Fixed Player Height (16:9)** | **Done & verified** | `patches/.../youtube/layout/custom/FixedPlayerHeightPatch.kt` + `extensions/youtube/.../patches/FixedPlayerHeightPatch.java` | Setting `revanced_fixed_player_height` (default ON). Hooks `ond.L(float, boolean)` and `ond.Z()` to lock Flexy's portrait watch-page aspect ratio and min/max bounds (`W`, `X`) to `16:9`, preventing vertical/square/ultrawide videos from resizing the player (verified on a vertical Short pillarboxed in the fixed 16:9 bottom player). |

@@ -379,6 +379,7 @@ public class Settings extends YouTubeAndMusicSettings {
     // Custom: one-handed mode, watch page player at the bottom.
     public static final BooleanSetting HIDE_NAVIGATION_BAR = new BooleanSetting("revanced_hide_navigation_bar", TRUE, true);
     public static final BooleanSetting BOTTOM_PLAYER = new BooleanSetting("revanced_bottom_player", TRUE, true);
+    public static final BooleanSetting LOCK_PORTRAIT = new BooleanSetting("revanced_lock_portrait", TRUE, true);
     public static final BooleanSetting TOP_QUALITY_BUTTON = new BooleanSetting("revanced_top_quality_button", TRUE, true);
     public static final BooleanSetting FIXED_PLAYER_HEIGHT = new BooleanSetting("revanced_fixed_player_height", TRUE, true);
     public static final BooleanSetting DONT_RECOMMEND_CHANNEL = new BooleanSetting("revanced_dont_recommend_channel", TRUE, true);
