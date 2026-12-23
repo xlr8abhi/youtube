@@ -1,6 +1,9 @@
 package app.revanced.patches.youtube.layout.custom
 
+import app.revanced.patcher.definingClass
 import app.revanced.patcher.extensions.addInstructions
+import app.revanced.patcher.firstMethodDeclaratively
+import app.revanced.patcher.name
 import app.revanced.patcher.patch.bytecodePatch
 import app.revanced.patches.youtube.misc.extension.sharedExtensionPatch
 import app.revanced.util.indexOfFirstInstructionReversedOrThrow
@@ -23,6 +26,18 @@ val bottomPlayerPatch = bytecodePatch(
     )
 
     apply {
+        // The comments box below the player needs the controller that shows engagement panels.
+        firstMethodDeclaratively {
+            // Engagement panel controller of 20.40.45.
+            definingClass("Laeot;")
+            name("<init>")
+        }.apply {
+            addInstructions(
+                indexOfFirstInstructionReversedOrThrow(Opcode.RETURN_VOID),
+                "invoke-static/range { p0 .. p0 }, Lapp/revanced/extension/youtube/patches/CommentsBoxPatch;->addPanelController(Ljava/lang/Object;)V"
+            )
+        }
+
         watchLayoutRectsUpdateMethod.apply {
             // Insert right before the listener-notifying call `U()`, the last invoke in h().
             val index = indexOfFirstInstructionReversedOrThrow(Opcode.INVOKE_VIRTUAL)

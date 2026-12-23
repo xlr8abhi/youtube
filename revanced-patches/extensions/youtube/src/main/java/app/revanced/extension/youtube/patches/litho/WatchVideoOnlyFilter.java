@@ -6,6 +6,7 @@ import java.util.Set;
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.patches.litho.Filter;
 import app.revanced.extension.shared.patches.litho.FilterGroup.StringFilterGroup;
+import app.revanced.extension.youtube.patches.CommentsBoxPatch;
 import app.revanced.extension.youtube.settings.Settings;
 import app.revanced.extension.youtube.shared.EngagementPanel;
 import app.revanced.extension.youtube.shared.PlayerType;
@@ -108,6 +109,11 @@ public final class WatchVideoOnlyFilter extends Filter {
     @Override
     public boolean isFiltered(String identifier, String accessibility, String path, byte[] buffer,
                               StringFilterGroup matchedGroup, FilterContentType contentType, int contentIndex) {
+        // The comments card moves below the bottom player, so it is dropped from the list.
+        if (extractBaseTemplateName(identifier).equals("video_metadata_carousel")
+                && CommentsBoxPatch.onCarousel(buffer)) {
+            return true;
+        }
         if (!Settings.WATCH_VIDEO_ONLY.get()) return false;
         if (PlayerType.getCurrent() != PlayerType.WATCH_WHILE_MAXIMIZED) return false;
         if (EngagementPanel.isDescription()) return false;

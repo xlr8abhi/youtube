@@ -1,18 +1,15 @@
 package app.revanced.extension.youtube.patches;
 
-import android.content.Context;
-import android.content.res.Resources;
 import android.graphics.Rect;
 
 import java.lang.reflect.Field;
 
 import app.revanced.extension.shared.Logger;
-import app.revanced.extension.shared.Utils;
 import app.revanced.extension.youtube.settings.Settings;
 
 /**
  * One-handed mode: moves the watch page player to the bottom of the screen, just above the
- * gesture/navigation bar, and gives the recommendations/comments panel the space above it.
+ * comments pill, and gives the recommendations/comments panel the space above it.
  * <p>
  * Hooked into the (obfuscated) layout-rect wrapper {@code opq.h()} of YouTube 20.40.45.
  * It holds 7 Rect fields filled from the real layout state, right before listeners are notified:
@@ -58,7 +55,8 @@ public class BottomPlayerPatch {
 
             final int playerHeight = player.height();
             final int originalTop = player.top;
-            final int newBottom = panel.bottom - getNavigationBarHeight();
+            // The comments pill sits on the screen edge, so no navigation bar space is kept.
+            final int newBottom = panel.bottom - CommentsBoxPatch.HEIGHT;
             final int newTop = newBottom - playerHeight;
             if (newTop <= originalTop) return; // Not enough room.
 
@@ -68,6 +66,7 @@ public class BottomPlayerPatch {
 
             panel.top = originalTop;
             panel.bottom = newTop;
+            CommentsBoxPatch.showAt(newBottom);
         } catch (Exception ex) {
             Logger.printException(() -> "adjustLayoutRects failure", ex);
         }
@@ -111,14 +110,5 @@ public class BottomPlayerPatch {
 
         int adjustedTop = Math.max(0, topOffset - player.height());
         return new Rect(0, adjustedTop, panel.width(), panel.height() + adjustedTop);
-    }
-
-    private static int getNavigationBarHeight() {
-        Context context = Utils.getContext();
-        if (context == null) return 0;
-
-        Resources res = context.getResources();
-        int id = res.getIdentifier("navigation_bar_height", "dimen", "android");
-        return id > 0 ? res.getDimensionPixelSize(id) : 0;
     }
 }

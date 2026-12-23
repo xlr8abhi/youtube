@@ -1,6 +1,7 @@
 package app.revanced.extension.youtube.patches;
 
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.ViewParent;
 
 import app.revanced.extension.shared.Logger;
@@ -27,7 +28,31 @@ public class HideNavigationBarPatch {
                 while (parent instanceof View) {
                     View view = (View) parent;
                     if (view.getId() == barId) {
-                        view.setVisibility(View.GONE);
+                        ViewGroup.LayoutParams lp = view.getLayoutParams();
+                        if (lp != null && lp.height != 0) {
+                            lp.height = 0;
+                            view.setLayoutParams(lp);
+                        }
+                        if (view.getHeight() > 0) {
+                            if (view.getVisibility() != View.INVISIBLE) {
+                                // Keep INVISIBLE for one layout pass so layout listeners (e.g.
+                                // Lipu / watch container sizing) receive height 0. View.GONE skips
+                                // layout and leaves the stale 144px height behind.
+                                view.setVisibility(View.INVISIBLE);
+                                view.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                                    @Override
+                                    public void onLayoutChange(View v, int l, int t, int r, int b,
+                                                               int ol, int ot, int or, int ob) {
+                                        if (b - t == 0) {
+                                            v.removeOnLayoutChangeListener(this);
+                                            v.setVisibility(View.GONE);
+                                        }
+                                    }
+                                });
+                            }
+                        } else {
+                            view.setVisibility(View.GONE);
+                        }
                         return;
                     }
                     parent = view.getParent();
