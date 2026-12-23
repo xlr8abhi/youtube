@@ -1,0 +1,6 @@
+/*.apk
+/*.jar
+/*.keystore
+/youtube-patched-temporary-files/
+local.properties
+.idea/
