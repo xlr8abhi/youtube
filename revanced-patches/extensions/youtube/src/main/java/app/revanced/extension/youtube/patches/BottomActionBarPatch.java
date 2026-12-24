@@ -1094,7 +1094,10 @@ public class BottomActionBarPatch {
                         || lower.equals("ask")
                         || lower.equals("gemini")
                         || lower.startsWith("ask ")
-                        || lower.equals("more actions")) {
+                        || lower.equals("more actions")
+                        // YouTube's own comments button duplicates ours.
+                        || lower.equals("view comments")
+                        || lower.startsWith("download")) {
                     return true;
                 }
             }
