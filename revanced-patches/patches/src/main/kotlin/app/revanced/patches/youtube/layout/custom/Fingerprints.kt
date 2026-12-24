@@ -78,6 +78,53 @@ internal val BytecodePatchContext.flexyUpdateAspectBoundsMethod by gettingFirstM
 }
 
 /**
+ * `WatchPanelBehavior.l(...)` (YouTube 20.40.45): CoordinatorLayout.Behavior.onStartNestedScroll
+ * for the watch panel, delegating to `FlexyBehavior.l(...)`.
+ */
+internal val BytecodePatchContext.watchPanelOnStartNestedScrollMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/google/android/apps/youtube/app/watch/nextgenwatch/overscroll/WatchPanelBehavior;")
+    name("l")
+    returnType("Z")
+    parameterTypes(
+        "Landroidx/coordinatorlayout/widget/CoordinatorLayout;",
+        "Landroid/view/View;",
+        "Landroid/view/View;",
+        "Landroid/view/View;",
+        "I",
+        "I",
+    )
+}
+
+/**
+ * `FlexyBehavior.l(...)` (YouTube 20.40.45): registers Flexy's overscroll listener on
+ * `OverScrollLinearLayoutManager` and handles watch-panel nested scrolls/flings.
+ */
+internal val BytecodePatchContext.flexyOnStartNestedScrollMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/google/android/apps/youtube/app/watch/nextgenwatch/flexy/FlexyBehavior;")
+    name("l")
+    returnType("Z")
+    parameterTypes(
+        "Landroidx/coordinatorlayout/widget/CoordinatorLayout;",
+        "Landroid/view/View;",
+        "Landroid/view/View;",
+        "Landroid/view/View;",
+        "I",
+        "I",
+    )
+}
+
+/**
+ * `NextGenWatchLayout.onInterceptTouchEvent(MotionEvent)` (YouTube 20.40.45): intercepts
+ * vertical drags across the watch layout to enter fullscreen or minimize the player.
+ */
+internal val BytecodePatchContext.nextGenWatchOnInterceptTouchMethod by gettingFirstMethodDeclaratively {
+    definingClass("Lcom/google/android/apps/youtube/app/watch/nextgenwatch/ui/NextGenWatchLayout;")
+    name("onInterceptTouchEvent")
+    returnType("Z")
+    parameterTypes("Landroid/view/MotionEvent;")
+}
+
+/**
  * `anqd.be()` (obfuscated, YouTube 20.40.45): builds the video/feed 3-dot bottom sheet menu items
  * (`anqd.ak`) from `MenuRenderer` (`anqd.aj`).
  */

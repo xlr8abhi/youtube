@@ -121,6 +121,15 @@ public final class ChangeStartPagePatch {
             return original;
         }
 
+        // Always redirect the Home feed back to the configured start page even when the process
+        // stayed alive across Activity recreations, without affecting navigation or the toolbar
+        // back button on other pages (Library, History, playlists, etc.).
+        if ("FEwhat_to_watch".equals(original)) {
+            appLaunched = true;
+            Logger.printDebug(() -> "Changing home browseId to: " + START_PAGE.id);
+            return START_PAGE.id;
+        }
+
         if (!CHANGE_START_PAGE_ALWAYS && appLaunched) {
             Logger.printDebug(() -> "Ignore override browseId as the app already launched");
             return original;

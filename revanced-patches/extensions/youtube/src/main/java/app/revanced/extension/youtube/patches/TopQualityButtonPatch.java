@@ -6,6 +6,7 @@ import static app.revanced.extension.youtube.patches.VideoInformation.isPremiumV
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.Spannable;
 import android.text.SpannableString;
@@ -15,6 +16,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -32,13 +34,15 @@ import app.revanced.extension.youtube.videoplayer.VideoQualityDialogButton;
 import kotlin.Unit;
 
 /**
- * Adds a direct video quality badge button (e.g. "720p", "1080p") in the top player control strip,
- * immediately to the left of the CC and Settings buttons: [ \/  ::filler  [720p]  CC  Setting ].
+ * Adds a direct video quality badge button (e.g. "720p", "1080p") on the left of CC and a
+ * Report flag button immediately to the right of CC in the top player control strip:
+ * [ \/  ::filler  [720p]  CC  [Flag]  Setting ].
  */
 @SuppressWarnings("unused")
 public class TopQualityButtonPatch {
-    private static final String BUTTON_TAG = "revanced_top_quality_button";
-    private static final String COMMENTS_BUTTON_TAG = "revanced_top_comments_button";
+    private static final String QUALITY_BUTTON_TAG = "revanced_top_quality_button";
+    private static final String REPORT_BUTTON_TAG = "revanced_top_report_button";
+    private static final String SUBTITLE_BUTTON_ID = "player_subtitle_button";
     private static WeakReference<TextView> labelRef = new WeakReference<>(null);
     private static boolean observerRegistered;
     private static boolean reordering;
@@ -48,13 +52,12 @@ public class TopQualityButtonPatch {
      */
     public static void initialize(View controlsView) {
         try {
-            boolean showQuality = Settings.TOP_QUALITY_BUTTON.get();
-            boolean showComments = Settings.BOTTOM_PLAYER.get();
-            if (!showQuality && !showComments) return;
+            if (!Settings.TOP_QUALITY_BUTTON.get()) return;
             if (controlsView == null) return;
 
+            Context context = controlsView.getContext();
             int containerId = Utils.getResourceIdentifier(
-                    controlsView.getContext(), ResourceType.ID, "player_additional_view_container");
+                    context, ResourceType.ID, "player_additional_view_container");
             if (containerId == 0) {
                 Logger.printException(() -> "player_additional_view_container id not found");
                 return;
@@ -66,47 +69,33 @@ public class TopQualityButtonPatch {
                 return;
             }
 
-            Context context = container.getContext();
-            View commentsButton = container.findViewWithTag(COMMENTS_BUTTON_TAG);
-            if (showComments && commentsButton == null) {
-                commentsButton = CommentsBoxPatch.createOverlayButton(context);
-                commentsButton.setTag(COMMENTS_BUTTON_TAG);
-                container.addView(commentsButton, 0);
+            int subtitleId = Utils.getResourceIdentifier(
+                    context, ResourceType.ID, SUBTITLE_BUTTON_ID);
+
+            View existingQuality = container.findViewWithTag(QUALITY_BUTTON_TAG);
+            View qualityButton = existingQuality != null
+                    ? existingQuality
+                    : createQualityButton(container.getContext());
+            if (existingQuality == null) {
+                container.addView(qualityButton, 0);
             }
 
-            View qualityButton = container.findViewWithTag(BUTTON_TAG);
-            if (showQuality && qualityButton == null) {
-                qualityButton = createQualityButton(context);
-                int index = commentsButton != null ? 1 : 0;
-                container.addView(qualityButton, Math.min(index, container.getChildCount()));
+            View existingReport = container.findViewWithTag(REPORT_BUTTON_TAG);
+            View reportButton = existingReport != null
+                    ? existingReport
+                    : createReportButton(container.getContext());
+            if (existingReport == null) {
+                container.addView(reportButton);
             }
 
-            final View finalComments = commentsButton;
-            final View finalQuality = qualityButton;
-            // Keep [comments, quality, CC, Settings] order if YouTube inserts views at index 0.
+            reorderButtons(container, qualityButton, reportButton, subtitleId);
+
+            // Keep [quality] leftmost and [report] immediately after CC if YouTube adds views dynamically.
             container.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
                 @Override
                 public void onChildViewAdded(View parent, View child) {
-                    if (reordering || child == finalComments || child == finalQuality) return;
-                    reordering = true;
-                    try {
-                        int idx = 0;
-                        if (finalComments != null && finalComments.getParent() == container) {
-                            if (container.indexOfChild(finalComments) != idx) {
-                                container.removeView(finalComments);
-                                container.addView(finalComments, idx);
-                            }
-                            idx++;
-                        }
-                        if (finalQuality != null && finalQuality.getParent() == container) {
-                            if (container.indexOfChild(finalQuality) != idx) {
-                                container.removeView(finalQuality);
-                                container.addView(finalQuality, idx);
-                            }
-                        }
-                    } finally {
-                        reordering = false;
-                    }
+                    if (reordering || child == qualityButton || child == reportButton) return;
+                    reorderButtons(container, qualityButton, reportButton, subtitleId);
                 }
 
                 @Override
@@ -114,24 +103,89 @@ public class TopQualityButtonPatch {
                 }
             });
 
-            if (showQuality) {
-                if (!observerRegistered) {
-                    observerRegistered = true;
-                    VideoInformation.onQualityChange.addObserver((@Nullable VideoQualityInterface quality) -> {
-                        updateLabel(quality);
-                        return Unit.INSTANCE;
-                    });
-                }
-                updateLabel(VideoInformation.getCurrentQuality());
+            if (!observerRegistered) {
+                observerRegistered = true;
+                VideoInformation.onQualityChange.addObserver((@Nullable VideoQualityInterface quality) -> {
+                    updateLabel(quality);
+                    return Unit.INSTANCE;
+                });
             }
+
+            updateLabel(VideoInformation.getCurrentQuality());
         } catch (Exception ex) {
             Logger.printException(() -> "TopQualityButtonPatch initialize failure", ex);
         }
     }
 
+    private static void reorderButtons(ViewGroup container, View qualityButton,
+                                       View reportButton, int subtitleId) {
+        if (reordering) return;
+        reordering = true;
+        try {
+            if (container.indexOfChild(qualityButton) > 0) {
+                container.removeView(qualityButton);
+                container.addView(qualityButton, 0);
+            }
+
+            View subtitleBtn = subtitleId != 0 ? container.findViewById(subtitleId) : null;
+            int targetReportIndex = subtitleBtn != null
+                    ? container.indexOfChild(subtitleBtn) + 1
+                    : container.getChildCount();
+            int currentReportIndex = container.indexOfChild(reportButton);
+            if (currentReportIndex >= 0 && currentReportIndex != targetReportIndex) {
+                if (currentReportIndex < targetReportIndex) {
+                    targetReportIndex--;
+                }
+                if (currentReportIndex != targetReportIndex) {
+                    container.removeView(reportButton);
+                    container.addView(reportButton,
+                            Math.max(0, Math.min(targetReportIndex, container.getChildCount())));
+                }
+            }
+        } finally {
+            reordering = false;
+        }
+    }
+
+    private static ImageView createReportButton(Context context) {
+        ImageView view = new ImageView(context);
+        view.setTag(REPORT_BUTTON_TAG);
+        view.setContentDescription("Report");
+        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        view.setClickable(true);
+        view.setFocusable(true);
+
+        int sizePx = dp(context, 48);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(sizePx, sizePx);
+        params.gravity = Gravity.CENTER_VERTICAL;
+        view.setLayoutParams(params);
+        int pad = dp(context, 12);
+        view.setPadding(pad, pad, pad, pad);
+
+        TypedValue outValue = new TypedValue();
+        if (context.getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, outValue, true)) {
+            view.setBackgroundResource(outValue.resourceId);
+        }
+
+        int iconId = Utils.getResourceIdentifier(
+                context, ResourceType.DRAWABLE, "yt_outline_flag_black_24");
+        if (iconId != 0) {
+            Drawable icon = context.getDrawable(iconId);
+            if (icon != null) {
+                icon = icon.mutate();
+                icon.setTint(Color.WHITE);
+                view.setImageDrawable(icon);
+            }
+        }
+
+        view.setOnClickListener(v -> BottomActionBarPatch.triggerReport());
+        return view;
+    }
+
     private static FrameLayout createQualityButton(Context context) {
         FrameLayout wrapper = new FrameLayout(context);
-        wrapper.setTag(BUTTON_TAG);
+        wrapper.setTag(QUALITY_BUTTON_TAG);
         wrapper.setContentDescription("Video quality");
         wrapper.setClickable(true);
         wrapper.setFocusable(true);

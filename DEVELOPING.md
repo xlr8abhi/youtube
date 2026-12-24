@@ -119,6 +119,29 @@ cd ~/Projects/youtube
 - **Dark flash:** hiding the view does not hide the window's dimming, so `FLAG_DIM_BEHIND` is cleared as well.
 - **Limit:** matches the English label `Unsubscribe`.
 
+### Issue 15: Pulling down in the recommendations moved the list or started fullscreen
+- **Symptom:** At the first recommended video, each downward swipe pushed the card a little lower.
+- **Fix:** `BottomPlayerPatch` ignores watch-layout drags that start in the panel above the player and turns off the panel's nested scrolling; `BottomActionBarPatch.pinFirstVideo` keeps the first card at the top.
+- **Verified:** repeated downward swipes leave the card in place. A fast fling back from far down was not tested.
+
+### Issue 16: Action strip buttons and video title disappear (fix not verified)
+- **Symptom:** Only the added buttons remain; avatar, Subscribe, Like, Share and title are gone.
+- **Not reproduced** by plain scrolling.
+- **Suspected cause:** the first-card pin scrolled the collapsed title and action items fully off screen, so they were not bound again for the next video.
+- **Change:** the pin now leaves 1px of them in the list.
+
+### Issue 17: Library search button stuck on other pages, or missing on Library
+- **Likely cause:** the draw listener was registered once per process, so a recreated window never got one. The exact situation was not reproduced.
+- **Fix:** the listener is tracked per window view. Verified after a fresh start only (shown on Library, hidden on a playlist page).
+
+### Issue 18: Floating `Next:` playlist pill covered the recommendations
+- **Fix:** `playlist_entry_point_container` is moved off screen (its visibility still tells whether a playlist is playing), and a strip button clicks it, or the panel's `close_button`.
+
+### Issue 19: Filter chips and Home feed coming back
+- Related-videos and search filter chips are hidden by default, while engagement-panel chips (comment sorting, transcript) stay (`LayoutComponentsFilter`, `WatchVideoOnlyFilter`).
+- The Home feed is redirected to the start page even after the activity is recreated (`ChangeStartPagePatch`).
+- These changes have not been verified separately.
+
 ### Open: "Made for Kids" videos
 - With `visionOS` spoofing they stay buffering and never start. With spoofing off they start, but playback later fails with a playback error.
 - YouTube also turns off the miniplayer for them and pauses playback. Neither is fixed.
@@ -144,8 +167,8 @@ Move the **watch-page video player to the bottom of the screen**, just above the
 | `revanced-patches/patches/src/main/kotlin/app/revanced/patches/youtube/layout/custom/BottomPlayerPatch.kt` | Bytecode patch "Bottom player" (YT 20.40.45 only). Hooks `Laeot;-><init>`, `opq.h()`, `osv.h()`, `osx.h()`, and `osu.h()`. |
 | `.../layout/custom/Fingerprints.kt` | `watchLayoutRectsUpdateMethod` (`Lopq;->h()V`), `engagementPanelRectMethod` (`Losv;->h(Lopv;)Landroid/graphics/Rect;`), `engagementPanelChildRectMethod` (`Losx;->h(Lopv;)Landroid/graphics/Rect;`), `engagementPanelSheetRectMethod` (`Losu;->h(Lopv;)Landroid/graphics/Rect;`). |
 | `revanced-patches/extensions/youtube/src/main/java/app/revanced/extension/youtube/patches/BottomPlayerPatch.java` | Runtime logic: `adjustLayoutRects(Object)` (shifts the player above `BottomActionBarPatch.getHeight()`), `getEngagementPanelRect(Rect, Rect)`, `getEngagementPanelSheetRect(Rect, Rect, int)`. |
-| `.../extension/youtube/patches/BottomActionBarPatch.java` | Moves the channel/action strip (Subscribe, Like, Share, etc.) out of the recommendation list into a fixed slot below the player. Hides Dislike, Ask and the overflow button, adds Save and Report buttons, and unsubscribes directly. |
-| `.../extension/youtube/patches/CommentsBoxPatch.java` | Comments icon and count in the player's top controls (added by `TopQualityButtonPatch`). Toggles the `comment-item-section` panel and hides the comments card from the list. |
+| `.../extension/youtube/patches/BottomActionBarPatch.java` | Moves the channel/action strip (Subscribe, Like, Share, etc.) out of the recommendation list into a fixed slot below the player. Hides Dislike, Ask and the overflow button, adds Save, Comments and (during a playlist) Playlist buttons, and unsubscribes directly. |
+| `.../extension/youtube/patches/CommentsBoxPatch.java` | Comments icon on the action strip (grey when comments are off). Toggles the `comment-item-section` panel and hides the comments card from the list. |
 | `.../extension/youtube/settings/Settings.java` | `BOTTOM_PLAYER` = `revanced_bottom_player` (default true, restart needed) and `HIDE_NAVIGATION_BAR`. |
 | `.../patches/HideNavigationBarPatch.java` + 1 line in `NavigationBarPatch.navigationTabCreated` | Separate, **working** feature: hides whole bottom nav bar (`bottom_bar_container`) and zeroes its height across layout listeners (`Lips` → `Lipu.b`). |
 
@@ -164,8 +187,8 @@ Toggle without rebuild: set `revanced_bottom_player` true/false in `revanced_pre
 - **Verified on device (2026-12-23 / 2026-12-24):**
   - Plain video watch page (player at bottom, controls aligned).
   - Playlist video default open (playlist panel fills `[0,120][W,1568]` flush above the bottom player, zero black gap, controls working).
-  - Closing playlist panel with Back (floating `Next:` pill + info/comments/recommendations above bottom player).
-  - Reopening playlist panel via the `Next:` pill (no black screen).
+  - Closing the playlist panel (info and recommendations above the bottom player; the `Next:` pill is now hidden, see Issue 18).
+  - Reopening the playlist panel from the action strip (no black screen).
   - Comments engagement panel (fills space above bottom player with `Comment...` input box resting cleanly above it).
   - The 144px bottom gap after miniplayer expand or app switch is gone (Issue 12 fix, verified with the earlier comments pill).
   - Direct unsubscribe from the action strip, without the dark flash (Issue 14).
@@ -208,10 +231,13 @@ All default YouTube patches succeeded cleanly, including:
 | :--- | :--- | :--- | :--- |
 | **Bottom Video Player (One-Handed Mode)** | **Working** | `patches/.../youtube/layout/custom/BottomPlayerPatch.kt` + `extensions/youtube/.../patches/BottomPlayerPatch.java` | Setting `revanced_bottom_player` (default ON). Details in **§3b**. Untested: landscape, Shorts. |
 | **Pinned action strip below player** | **Working** | `extensions/youtube/.../patches/BottomActionBarPatch.java` | Follows `revanced_bottom_player`. Subscribe/Subscribed toggles directly. |
-| **Comments button in player controls** | **Working** | `CommentsBoxPatch.java` + `TopQualityButtonPatch.java` | Icon and count beside the quality badge. |
+| **Playlist button on the action strip** | **Done & verified** | `BottomActionBarPatch.java` | Shown during a playlist, left of Like. Opens and closes the playlist panel; the floating `Next:` pill is hidden. |
+| **Library search button** | **Working** | `extensions/youtube/.../patches/LibrarySearchFabPatch.java` | Floating button on Library while `revanced_hide_toolbar_search_button` is on (now default ON). |
+| **Comments button on the action strip** | **Working** | `CommentsBoxPatch.java` + `BottomActionBarPatch.java` | Replaced the icon and count in the player controls. |
+| **Report button in player controls** | **Added, not verified** | `TopQualityButtonPatch.java` | Flag icon next to CC. |
 | **Lock portrait orientation** | **Done & verified** | `patches/.../youtube/layout/custom/LockPortraitPatch.kt` + `extensions/youtube/.../patches/LockPortraitPatch.java` | Setting `revanced_lock_portrait` (default ON, no menu entry). Replaces the app's `setRequestedOrientation` calls and turns device-following requests into portrait. Explicit landscape (fullscreen button) is unchanged. |
 | **Hide whole bottom navigation bar** | **Done & verified** | `extensions/youtube/.../patches/HideNavigationBarPatch.java` (called from `NavigationBarPatch.navigationTabCreated`) | Setting `revanced_hide_navigation_bar` (default ON). Hides `bottom_bar_container`, zeroes `LayoutParams.height`, and keeps it `INVISIBLE` for one layout pass when height `> 0` so `Lips` → `Lipu.b` receives `0` (fixes stale 144px watch-container gap). Start page set to `LIBRARY` via prefs. |
-| **Top Quality Badge Button** | **Done & verified** | `patches/.../youtube/layout/custom/TopQualityButtonPatch.kt` + `extensions/youtube/.../patches/TopQualityButtonPatch.java` | Setting `revanced_top_quality_button` (default ON). Adds a live resolution badge (e.g. `720p`, `1080p`, `Auto`) to `player_additional_view_container` (`[ \/  [comments]  [720p]  CC  Setting ]`). Tapping opens `VideoQualityDialogButton.showVideoQualityDialog`. Long-press resets to default quality. |
+| **Top Quality Badge Button** | **Done & verified** | `patches/.../youtube/layout/custom/TopQualityButtonPatch.kt` + `extensions/youtube/.../patches/TopQualityButtonPatch.java` | Setting `revanced_top_quality_button` (default ON). Adds a live resolution badge (e.g. `720p`, `1080p`, `Auto`) to `player_additional_view_container` (`[ \/  [720p]  CC  [flag]  Setting ]`). Tapping opens `VideoQualityDialogButton.showVideoQualityDialog`. Long-press resets to default quality. |
 | **Fixed Player Height (16:9)** | **Done & verified** | `patches/.../youtube/layout/custom/FixedPlayerHeightPatch.kt` + `extensions/youtube/.../patches/FixedPlayerHeightPatch.java` | Setting `revanced_fixed_player_height` (default ON). Hooks `ond.L(float, boolean)` and `ond.Z()` to lock Flexy's portrait watch-page aspect ratio and min/max bounds (`W`, `X`) to `16:9`, preventing vertical/square/ultrawide videos from resizing the player (verified on a vertical Short pillarboxed in the fixed 16:9 bottom player). |
 | **Open Shorts in regular player** | Done (built-in) | prefs only | `revanced_shorts_player_type=REGULAR_PLAYER`. |
 | **Hide Shorts in search & recommendations** | Done (built-in) | prefs only | All 5 `revanced_hide_shorts_{home,search,subscriptions,video_description,history}=true` (unconditional `ShortsFilter` fast path). |

@@ -9,16 +9,11 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
@@ -36,9 +31,9 @@ import app.revanced.extension.shared.Utils;
 import app.revanced.extension.youtube.settings.Settings;
 
 /**
- * Comments icon and count shown in the top player controls bar (to the left of the quality
- * badge). Tapping toggles the comments panel; when comments are disabled, only the icon is
- * shown in the muted disabled color. Also hides the comments card from the recommendation list.
+ * Comments icon button shown on the pinned bottom action bar strip (replacing Report).
+ * Always visible: white when comments are enabled, muted disabled color when comments are off.
+ * Tapping toggles the comments panel. Also hides the comments card from the recommendation list.
  */
 @SuppressWarnings("unused")
 public class CommentsBoxPatch {
@@ -52,64 +47,42 @@ public class CommentsBoxPatch {
     private static final Runnable REFRESH = new Runnable() {
         @Override
         public void run() {
-            LinearLayout view = buttonRef.get();
+            ImageView view = buttonRef.get();
             if (view == null || !view.isAttachedToWindow()) return;
-            refreshOverlayButton();
+            refreshButton();
             view.postDelayed(this, 500);
         }
     };
 
-    private static WeakReference<LinearLayout> buttonRef = new WeakReference<>(null);
+    private static WeakReference<ImageView> buttonRef = new WeakReference<>(null);
     private static WeakReference<CommentIconDrawable> iconRef = new WeakReference<>(null);
-    private static WeakReference<TextView> countRef = new WeakReference<>(null);
     private static final Map<Object, Boolean> panelControllers = new WeakHashMap<>();
 
     /**
-     * Creates the comments icon + count button placed in {@code player_additional_view_container}
-     * immediately to the left of the quality badge.
+     * Creates the icon-only comments button placed at the right end of the pinned bottom
+     * action bar strip (replacing Report). Always visible regardless of disabled state.
      */
-    public static View createOverlayButton(Context context) {
+    public static ImageView createStripButton(Context context) {
         DisplayMetrics metrics = context.getResources().getDisplayMetrics();
-        LinearLayout wrapper = new LinearLayout(context);
-        wrapper.setOrientation(LinearLayout.HORIZONTAL);
-        wrapper.setGravity(Gravity.CENTER_VERTICAL);
-        wrapper.setClickable(true);
-        wrapper.setFocusable(true);
-        wrapper.setContentDescription("Comments");
-
-        LinearLayout.LayoutParams wrapperParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(metrics, 48));
-        wrapperParams.gravity = Gravity.CENTER_VERTICAL;
-        wrapper.setLayoutParams(wrapperParams);
-        wrapper.setPadding(dp(metrics, 8), 0, dp(metrics, 8), 0);
+        ImageView view = new ImageView(context);
+        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        view.setContentDescription("Comments");
+        view.setClickable(true);
+        view.setFocusable(true);
+        int pad = dp(metrics, 8.5f);
+        view.setPadding(pad, 0, pad, 0);
 
         TypedValue outValue = new TypedValue();
         if (context.getTheme().resolveAttribute(
                 android.R.attr.selectableItemBackgroundBorderless, outValue, true)) {
-            wrapper.setBackgroundResource(outValue.resourceId);
+            view.setBackgroundResource(outValue.resourceId);
         }
 
-        int iconSize = dp(metrics, 18);
         CommentIconDrawable iconDrawable = new CommentIconDrawable(metrics, ENABLED_COLOR);
-        ImageView icon = new ImageView(context);
-        icon.setImageDrawable(iconDrawable);
-        wrapper.addView(icon, new LinearLayout.LayoutParams(iconSize, iconSize));
+        view.setImageDrawable(iconDrawable);
+        view.setOnClickListener(v -> openComments());
 
-        TextView count = new TextView(context);
-        count.setTextColor(ENABLED_COLOR);
-        count.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        count.setTypeface(Typeface.DEFAULT_BOLD);
-        count.setSingleLine(true);
-        count.setIncludeFontPadding(false);
-        count.setVisibility(View.GONE);
-        LinearLayout.LayoutParams countParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        countParams.leftMargin = dp(metrics, 5);
-        wrapper.addView(count, countParams);
-
-        wrapper.setOnClickListener(v -> openComments());
-
-        wrapper.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+        view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
             public void onViewAttachedToWindow(View v) {
                 v.removeCallbacks(REFRESH);
@@ -122,20 +95,20 @@ public class CommentsBoxPatch {
             }
         });
 
-        buttonRef = new WeakReference<>(wrapper);
+        buttonRef = new WeakReference<>(view);
         iconRef = new WeakReference<>(iconDrawable);
-        countRef = new WeakReference<>(count);
-        refreshOverlayButton();
-        return wrapper;
+        refreshButton();
+        return view;
     }
 
     /** Injection point. Called at the end of the engagement panel controller constructor. */
     public static void addPanelController(Object controller) {
         panelControllers.put(controller, true);
         try {
-            // Field "c" is the activity. Its window hosts the pinned bottom action bar slot.
+            // Field "c" is the activity. Its window hosts the pinned action bar & Library search FAB.
             Activity activity = (Activity) field(controller, "c");
             BottomActionBarPatch.setAnchor(activity);
+            LibrarySearchFabPatch.setAnchor(activity);
         } catch (Exception ex) {
             Logger.printException(() -> "CommentsBoxPatch window failure", ex);
         }
@@ -172,27 +145,36 @@ public class CommentsBoxPatch {
             labels.put(videoId, label);
         }
 
-        Utils.runOnMainThreadNowOrLater(CommentsBoxPatch::refreshOverlayButton);
+        Utils.runOnMainThreadNowOrLater(CommentsBoxPatch::refreshButton);
         return true;
     }
 
-    private static void refreshOverlayButton() {
+    private static void refreshButton() {
         CommentIconDrawable icon = iconRef.get();
-        TextView count = countRef.get();
-        if (icon == null || count == null) return;
+        if (icon == null) return;
 
         String raw = labels.get(VideoInformation.getVideoId());
-        if (DISABLED.equals(raw)) {
-            // No room for "Disabled" text in the player bar: icon alone in disabled color.
-            icon.setColor(DISABLED_COLOR);
-            count.setVisibility(View.GONE);
-        } else {
-            icon.setColor(ENABLED_COLOR);
-            String display = raw == null ? "" : raw;
-            if (!display.contentEquals(count.getText())) count.setText(display);
-            count.setTextColor(ENABLED_COLOR);
-            count.setVisibility(display.isEmpty() ? View.GONE : View.VISIBLE);
+        icon.setColor(DISABLED.equals(raw) ? DISABLED_COLOR : ENABLED_COLOR);
+    }
+
+    /** Returns true if the comments engagement panel is currently open on any controller. */
+    public static boolean isCommentsPanelOpen() {
+        try {
+            ArrayList<Object> controllers;
+            synchronized (panelControllers) {
+                controllers = new ArrayList<>(panelControllers.keySet());
+            }
+            for (Object controller : controllers) {
+                if (isPanelOpen(controller)) return true;
+            }
+        } catch (Exception ignored) {
         }
+        return false;
+    }
+
+    private static boolean isPanelOpen(Object controller) throws Exception {
+        Method isOpen = controller.getClass().getMethod("I", String.class);
+        return Boolean.TRUE.equals(isOpen.invoke(controller, COMMENTS_PANEL_ID));
     }
 
     /**
@@ -204,8 +186,7 @@ public class CommentsBoxPatch {
         try {
             ArrayList<Object> controllers = new ArrayList<>(panelControllers.keySet());
             for (Object controller : controllers) {
-                Method isOpen = controller.getClass().getMethod("I", String.class);
-                if (Boolean.TRUE.equals(isOpen.invoke(controller, COMMENTS_PANEL_ID))) {
+                if (isPanelOpen(controller)) {
                     controller.getClass().getMethod("O", String.class)
                             .invoke(controller, COMMENTS_PANEL_ID);
                     return;
@@ -256,18 +237,20 @@ public class CommentsBoxPatch {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, metrics));
     }
 
-    /** Outlined speech-bubble icon matching the player top control strip. */
+    /** Outlined speech-bubble icon matching the action strip icon style. */
     private static final class CommentIconDrawable extends Drawable {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
         private final RectF body = new RectF();
+        private final int size;
         private final float stroke;
         private final float radius;
         private final float tailHeight;
         private final float tailWidth;
 
         CommentIconDrawable(DisplayMetrics metrics, int color) {
-            stroke = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1.6f, metrics);
+            size = dp(metrics, 20f);
+            stroke = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1.7f, metrics);
             radius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 3.0f, metrics);
             tailHeight = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 3.5f, metrics);
             tailWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4.0f, metrics);
@@ -276,6 +259,16 @@ public class CommentsBoxPatch {
             paint.setStrokeWidth(stroke);
             paint.setStrokeJoin(Paint.Join.ROUND);
             paint.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override
+        public int getIntrinsicWidth() {
+            return size;
+        }
+
+        @Override
+        public int getIntrinsicHeight() {
+            return size;
         }
 
         void setColor(int color) {

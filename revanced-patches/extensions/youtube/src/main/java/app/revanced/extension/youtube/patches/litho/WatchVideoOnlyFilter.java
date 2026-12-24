@@ -42,7 +42,6 @@ public final class WatchVideoOnlyFilter extends Filter {
             "subscribe_button",
             "spacing_cell",
             "cell_divider",
-            "chip_bar",
             "quick_actions",
             "empty_state",
             "spinner",
@@ -94,6 +93,13 @@ public final class WatchVideoOnlyFilter extends Filter {
     private static final byte[] VI_WEBP_BYTES =
             "/vi_webp/".getBytes(StandardCharsets.US_ASCII);
 
+    private static final byte[] ENGAGEMENT_PANEL_CHIP_BAR_MARKER =
+            "EiZXQVRDSF9FTkdBR0VNRU5UX1BBTkVMX0ZJTFRFUl9DSElQX0JBUi"
+                    .getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] ENGAGEMENT_PANEL_CHIPS_ENTITY_MARKER =
+            "engagement_panel_chips_bar_entity_id"
+                    .getBytes(StandardCharsets.US_ASCII);
+
     private static final byte[][] DISALLOWED_VIDEO_BUFFER_MARKERS = {
             "/frame0.jpg".getBytes(StandardCharsets.US_ASCII),
             "/shorts/".getBytes(StandardCharsets.US_ASCII),
@@ -124,6 +130,15 @@ public final class WatchVideoOnlyFilter extends Filter {
 
             if (ALLOWED_VIDEO_CARDS.contains(baseName)) {
                 return !isAllowedVideoBuffer(buffer);
+            }
+
+            if (baseName.equals("chip_bar")) {
+                // Allow engagement-panel sort/tab chips (e.g. Comments Top/Newest, Transcript)
+                // even when pre-rendered before the panel opens; block feed filter chip bars.
+                if (isEngagementPanelChipBar(buffer)) {
+                    return false;
+                }
+                return Settings.HIDE_FILTER_BAR_FEED_IN_RELATED_VIDEOS.get();
             }
 
             if (isAllowedChrome(baseName)) {
@@ -170,6 +185,12 @@ public final class WatchVideoOnlyFilter extends Filter {
         return containsBytes(buffer, WATCH_URL_BYTES)
                 || containsBytes(buffer, VI_BYTES)
                 || containsBytes(buffer, VI_WEBP_BYTES);
+    }
+
+    public static boolean isEngagementPanelChipBar(byte[] buffer) {
+        return buffer != null
+                && (containsBytes(buffer, ENGAGEMENT_PANEL_CHIP_BAR_MARKER)
+                || containsBytes(buffer, ENGAGEMENT_PANEL_CHIPS_ENTITY_MARKER));
     }
 
     private static boolean containsBytes(byte[] haystack, byte[] needle) {

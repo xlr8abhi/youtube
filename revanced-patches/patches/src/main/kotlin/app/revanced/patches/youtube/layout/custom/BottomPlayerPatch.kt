@@ -86,5 +86,50 @@ val bottomPlayerPatch = bytecodePatch(
                 nop
             """
         )
+
+        // Prevent watch_list scrolls/overscrolls from triggering WatchPanelBehavior/FlexyBehavior
+        // (and OverScrollLinearLayoutManager) while in inverted bottom-player mode.
+        watchPanelOnStartNestedScrollMethod.addInstructions(
+            0,
+            """
+                invoke-static { }, $EXTENSION_CLASS_DESCRIPTOR->isBottomPlayerActive()Z
+                move-result v0
+                if-eqz v0, :normal_watch_panel_scroll
+                const/4 v0, 0x0
+                return v0
+                :normal_watch_panel_scroll
+                nop
+            """
+        )
+
+        // FlexyBehavior.l has registers=7, ins=7 (no locals); v1 (CoordinatorLayout) is overwritten
+        // immediately at instruction 0x03 and never read.
+        flexyOnStartNestedScrollMethod.addInstructions(
+            0,
+            """
+                invoke-static { }, $EXTENSION_CLASS_DESCRIPTOR->isBottomPlayerActive()Z
+                move-result v1
+                if-eqz v1, :normal_flexy_scroll
+                const/4 v1, 0x0
+                return v1
+                :normal_flexy_scroll
+                nop
+            """
+        )
+
+        // Prevent NextGenWatchLayout from hijacking gestures that start inside the recommendation
+        // panel above the bottom player (e.g. pulling down at the top edge causing fullscreen).
+        nextGenWatchOnInterceptTouchMethod.addInstructions(
+            0,
+            """
+                invoke-static { p1 }, $EXTENSION_CLASS_DESCRIPTOR->shouldIgnoreWatchDrag(Landroid/view/MotionEvent;)Z
+                move-result v0
+                if-eqz v0, :normal_watch_intercept
+                const/4 v0, 0x0
+                return v0
+                :normal_watch_intercept
+                nop
+            """
+        )
     }
 }

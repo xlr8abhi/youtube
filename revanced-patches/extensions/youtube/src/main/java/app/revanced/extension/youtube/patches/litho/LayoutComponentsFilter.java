@@ -181,7 +181,7 @@ public final class LayoutComponentsFilter extends Filter {
         );
 
         chipBar = new StringFilterGroup(
-                Settings.HIDE_FILTER_BAR_FEED_IN_HISTORY,
+                null,
                 "chip_bar"
         );
 
@@ -526,7 +526,22 @@ public final class LayoutComponentsFilter extends Filter {
         }
 
         if (matchedGroup == chipBar) {
-            return contentIndex == 0 && NavigationButton.getSelectedNavigationButton() == NavigationButton.LIBRARY;
+            // Always allow engagement-panel sort/tab chips (e.g. Comments Top/Newest, Transcript).
+            if (WatchVideoOnlyFilter.isEngagementPanelChipBar(buffer)) {
+                return false;
+            }
+            if (Settings.HIDE_FILTER_BAR_FEED_IN_HISTORY.get()
+                    && contentIndex == 0
+                    && NavigationButton.getSelectedNavigationButton() == NavigationButton.LIBRARY) {
+                return true;
+            }
+            if (Settings.HIDE_FILTER_BAR_FEED_IN_SEARCH.get()
+                    && NavigationBar.isSearchBarActive()
+                    && !PlayerType.getCurrent().isMaximizedOrFullscreen()) {
+                return true;
+            }
+            return Settings.HIDE_FILTER_BAR_FEED_IN_RELATED_VIDEOS.get()
+                    && PlayerType.getCurrent() == PlayerType.WATCH_WHILE_MAXIMIZED;
         }
 
         return true;
@@ -628,15 +643,20 @@ public final class LayoutComponentsFilter extends Filter {
      * Injection point.
      */
     public static void hideInRelatedVideos(View chipView) {
+        if (!HIDE_FILTER_BAR_FEED_IN_RELATED_VIDEOS_ENABLED || chipView == null) return;
         // Cannot use 0dp hide with later targets, otherwise the suggested videos
         // can be shown in full screen mode.
-        // This behavior may also be present in earlier app targets.
         if (IS_20_21_OR_GREATER) {
-            // FIXME: The filter bar is still briefly shown when dragging the suggested videos
-            //        below the video player.
-            Utils.hideViewUnderCondition(HIDE_FILTER_BAR_FEED_IN_RELATED_VIDEOS_ENABLED, chipView);
+            chipView.setVisibility(View.GONE);
+            // YouTube may flip this view back to VISIBLE after a delayed layout/update.
+            chipView.getViewTreeObserver().addOnPreDrawListener(() -> {
+                if (chipView.getVisibility() != View.GONE) {
+                    chipView.setVisibility(View.GONE);
+                }
+                return true;
+            });
         } else {
-            Utils.hideViewBy0dpUnderCondition(HIDE_FILTER_BAR_FEED_IN_RELATED_VIDEOS_ENABLED, chipView);
+            Utils.hideViewBy0dpUnderCondition(true, chipView);
         }
     }
 

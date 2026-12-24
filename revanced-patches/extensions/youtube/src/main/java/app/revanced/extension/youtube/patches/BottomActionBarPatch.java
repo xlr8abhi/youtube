@@ -43,8 +43,13 @@ import app.revanced.extension.youtube.shared.PlayerType;
 @SuppressWarnings("unused")
 public class BottomActionBarPatch {
     private static final int TOP_GAP_PX = 32;
-    private static final int BOTTOM_GAP_PX = 16;
-    private static final float STRIP_HEIGHT_DP = 48f;
+    private static final int BOTTOM_GAP_PX = 0;
+    private static final float STRIP_HEIGHT_DP = 38f;
+    private static final float INNER_STRIP_HEIGHT_DP = 48f;
+    private static final float DEFAULT_TITLE_HEIGHT_DP = 44f;
+    private static final float INNER_TITLE_HEIGHT_DP = 75f;
+    private static final float TITLE_TOP_CROP_DP = 20f;
+    private static final int TITLE_ROW_GAP_TRIM_PX = 26;
     private static final float ACTION_BUTTON_WIDTH_DP = 41f;
     private static final int SUBSCRIBE_COLOR = 0xFFE1E1E1;
     private static final int SUBSCRIBED_COLOR = 0xFF888888;
@@ -55,12 +60,16 @@ public class BottomActionBarPatch {
     private static WeakReference<View> anchor = new WeakReference<>(null);
     private static WeakReference<FrameLayout> slotRef = new WeakReference<>(null);
     private static WeakReference<View> slotLithoRef = new WeakReference<>(null);
+    private static WeakReference<FrameLayout> titleSlotRef = new WeakReference<>(null);
+    private static WeakReference<View> titleLithoRef = new WeakReference<>(null);
     private static WeakReference<TextView> subscribeLabelRef = new WeakReference<>(null);
     private static WeakReference<ImageView> saveButtonRef = new WeakReference<>(null);
-    private static WeakReference<ImageView> reportButtonRef = new WeakReference<>(null);
+    private static WeakReference<ImageView> commentsButtonRef = new WeakReference<>(null);
+    private static WeakReference<ImageView> playlistButtonRef = new WeakReference<>(null);
     private static WeakReference<View> moreButtonRef = new WeakReference<>(null);
     private static WeakReference<ViewGroup> watchListRef = new WeakReference<>(null);
     private static WeakReference<Object> activeTreeRef = new WeakReference<>(null);
+    private static WeakReference<Object> activeTitleTreeRef = new WeakReference<>(null);
     private static final Map<View, Integer> collapsedHeights = new WeakHashMap<>();
 
     private static int pendingAction; // 0=none, 1=save, 2=report, 3=unsubscribe, 4=confirm unsubscribe
@@ -75,6 +84,7 @@ public class BottomActionBarPatch {
     private static boolean transferring;
     private static int top;
     private static int cachedHeightPx;
+    private static int cachedTitleHeightPx;
 
     /** Called with the Activity decor view so the slot can attach to the root window. */
     public static void setAnchor(Activity activity) {
@@ -82,12 +92,15 @@ public class BottomActionBarPatch {
         View decor = activity.getWindow().getDecorView();
         anchor = new WeakReference<>(decor);
         cachedHeightPx = dp(decor.getContext(), STRIP_HEIGHT_DP);
+        if (cachedTitleHeightPx <= 0) {
+            cachedTitleHeightPx = dp(decor.getContext(), DEFAULT_TITLE_HEIGHT_DP);
+        }
         decor.post(BottomActionBarPatch::update);
     }
 
-    /** Space reserved below the bottom player for the top gap, action strip, and bottom gap. */
+    /** Space reserved below the bottom player for the gaps, action strip, and video title rect. */
     public static int getHeight() {
-        return TOP_GAP_PX + getStripHeight() + BOTTOM_GAP_PX;
+        return TOP_GAP_PX + getStripHeight() + BOTTOM_GAP_PX + getTitleHeight();
     }
 
     private static int getStripHeight() {
@@ -103,6 +116,35 @@ public class BottomActionBarPatch {
             return cachedHeightPx;
         }
         return 144;
+    }
+
+    private static int getTitleHeight() {
+        if (cachedTitleHeightPx > 0) return cachedTitleHeightPx;
+        View view = anchor.get();
+        if (view != null) {
+            cachedTitleHeightPx = dp(view.getContext(), DEFAULT_TITLE_HEIGHT_DP);
+            return cachedTitleHeightPx;
+        }
+        Context context = Utils.getContext();
+        if (context != null) {
+            cachedTitleHeightPx = dp(context, DEFAULT_TITLE_HEIGHT_DP);
+            return cachedTitleHeightPx;
+        }
+        return 225;
+    }
+
+    /** Opens the Report menu via the hidden More actions sheet (called from top player controls). */
+    public static void triggerReport() {
+        FrameLayout slot = slotRef.get();
+        if (slot == null) return;
+        View slotLitho = slotLithoRef.get();
+        if (slotLitho instanceof ViewGroup vg) {
+            View moreBtn = findMoreButton(vg);
+            if (moreBtn != null) {
+                moreButtonRef = new WeakReference<>(moreBtn);
+            }
+        }
+        triggerMoreSheetAction(slot, 2);
     }
 
     /** Called with the y coordinate of the bottom edge of the player. */
@@ -126,27 +168,54 @@ public class BottomActionBarPatch {
             }
 
             int stripHeight = getStripHeight();
+            int titleHeight = getTitleHeight();
             FrameLayout slot = slotRef.get();
             if (slot == null || slot.getParent() != root) {
                 slot = new FrameLayout(root.getContext());
                 slot.setBackgroundColor(Color.BLACK);
+                slot.setClipChildren(true);
                 root.addView(slot);
                 slotRef = new WeakReference<>(slot);
                 slotLithoRef = new WeakReference<>(null);
                 subscribeLabelRef = new WeakReference<>(null);
                 saveButtonRef = new WeakReference<>(null);
-                reportButtonRef = new WeakReference<>(null);
+                commentsButtonRef = new WeakReference<>(null);
+                playlistButtonRef = new WeakReference<>(null);
                 attachSlotStylizer(slot);
+            }
+
+            FrameLayout titleSlot = titleSlotRef.get();
+            if (titleSlot == null || titleSlot.getParent() != root) {
+                titleSlot = new FrameLayout(root.getContext());
+                titleSlot.setBackgroundColor(Color.BLACK);
+                titleSlot.setClipChildren(true);
+                root.addView(titleSlot);
+                titleSlotRef = new WeakReference<>(titleSlot);
+                titleLithoRef = new WeakReference<>(null);
+                attachTitleSlotStylizer(titleSlot);
             }
 
             FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, stripHeight);
             params.topMargin = top + TOP_GAP_PX;
             slot.setLayoutParams(params);
+
+            FrameLayout.LayoutParams titleParams = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, titleHeight);
+            titleParams.topMargin = top + TOP_GAP_PX + stripHeight + BOTTOM_GAP_PX;
+            titleSlot.setLayoutParams(titleParams);
+
             boolean visible = PlayerType.getCurrent() == PlayerType.WATCH_WHILE_MAXIMIZED;
             slot.setVisibility(visible ? View.VISIBLE : View.GONE);
-
+            titleSlot.setVisibility(visible ? View.VISIBLE : View.GONE);
             if (visible) {
+                if (slot.getAlpha() != 1f) slot.setAlpha(1f);
+                if (titleSlot.getAlpha() != 1f) titleSlot.setAlpha(1f);
+                int childCount = root.getChildCount();
+                if (childCount >= 2 && root.getChildAt(childCount - 1) != titleSlot) {
+                    slot.bringToFront();
+                    titleSlot.bringToFront();
+                }
                 attachWatchListHook(root);
                 scanWatchList();
             }
@@ -163,6 +232,7 @@ public class BottomActionBarPatch {
         if (watchListRef.get() == watchList) return;
 
         watchListRef = new WeakReference<>(watchList);
+        disableTopPullHandling(watchList);
         watchList.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
             @Override
             public void onChildViewAdded(View parent, View child) {
@@ -183,35 +253,288 @@ public class BottomActionBarPatch {
                 }
                 if (Settings.BOTTOM_PLAYER.get()
                         && PlayerType.getCurrent() == PlayerType.WATCH_WHILE_MAXIMIZED) {
+                    enforceWatchListTopGuard(watchList);
                     scanWatchList();
+                    pinFirstVideo(watchList);
                 }
                 return true;
             }
         });
     }
 
+    /** Re-enforces top-pull disabling in case YouTube resets RecyclerView or layout manager state. */
+    private static void enforceWatchListTopGuard(ViewGroup watchList) {
+        if (watchList.getOverScrollMode() != View.OVER_SCROLL_NEVER) {
+            watchList.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        }
+        if (watchList.isNestedScrollingEnabled()) {
+            watchList.setNestedScrollingEnabled(false);
+        }
+        clearOverScrollListeners(watchList);
+    }
+
+    /**
+     * Clears {@code OverScrollLinearLayoutManager.c} (listener set) on {@code watch_list} so
+     * pulling down past the top never notifies {@code FlexyBehavior.f}, even independently of
+     * {@code NestedScrolling}.
+     */
+    private static void clearOverScrollListeners(ViewGroup watchList) {
+        try {
+            Field lmField = watchList.getClass().getField("l");
+            Object lm = lmField.get(watchList);
+            if (lm == null || !lm.getClass().getName().endsWith("OverScrollLinearLayoutManager")) {
+                return;
+            }
+            Field listenersField = lm.getClass().getField("c");
+            Object listeners = listenersField.get(lm);
+            if (listeners instanceof Set<?> set && !set.isEmpty()) {
+                set.clear();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Prevents pulling/overscrolling down at the very top of {@code watch_list} from triggering
+     * {@code WatchPanelBehavior}/{@code WatchOverscrollBehavior}/{@code OverScrollLinearLayoutManager}
+     * or pull-to-refresh, which breaks the inverted bottom-player watch layout. Normal list
+     * scrolling and taps remain intact.
+     */
+    private static void disableTopPullHandling(ViewGroup watchList) {
+        enforceWatchListTopGuard(watchList);
+
+        for (android.view.ViewParent p = watchList.getParent(); p != null; p = p.getParent()) {
+            if (p.getClass().getName().contains("SwipeRefreshLayout")
+                    && p instanceof View refreshView) {
+                refreshView.setEnabled(false);
+            }
+        }
+
+        final int touchSlop = android.view.ViewConfiguration.get(watchList.getContext())
+                .getScaledTouchSlop();
+        final float[] startY = new float[1];
+        final float[] lastY = new float[1];
+        final boolean[] sawDown = new boolean[1];
+        final boolean[] blockingDown = new boolean[1];
+
+        watchList.setOnTouchListener((v, event) -> {
+            if (!Settings.BOTTOM_PLAYER.get()
+                    || PlayerType.getCurrent() != PlayerType.WATCH_WHILE_MAXIMIZED) {
+                return false;
+            }
+            switch (event.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN -> {
+                    sawDown[0] = true;
+                    blockingDown[0] = false;
+                    startY[0] = event.getRawY();
+                    lastY[0] = event.getRawY();
+                    if (!v.canScrollVertically(-1) && v.getParent() != null) {
+                        v.getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                }
+                case android.view.MotionEvent.ACTION_MOVE -> {
+                    float rawY = event.getRawY();
+                    if (!sawDown[0]) {
+                        sawDown[0] = true;
+                        startY[0] = rawY;
+                        lastY[0] = rawY;
+                        return false;
+                    }
+                    float dyFromStart = rawY - startY[0];
+                    float dyStep = rawY - lastY[0];
+                    lastY[0] = rawY;
+
+                    if (blockingDown[0]) {
+                        if (dyStep < -touchSlop) {
+                            blockingDown[0] = false;
+                            return false;
+                        }
+                        if (v.getParent() != null) {
+                            v.getParent().requestDisallowInterceptTouchEvent(true);
+                        }
+                        return true;
+                    }
+                    if (isAtFirstVideo(watchList) && dyFromStart > 0 && dyStep > 0) {
+                        blockingDown[0] = true;
+                        if (v.getParent() != null) {
+                            v.getParent().requestDisallowInterceptTouchEvent(true);
+                        }
+                        return true;
+                    }
+                }
+                case android.view.MotionEvent.ACTION_UP,
+                     android.view.MotionEvent.ACTION_CANCEL -> {
+                    sawDown[0] = false;
+                    blockingDown[0] = false;
+                }
+            }
+            return false;
+        });
+    }
+
+    /**
+     * Keeps the first video card from sitting below the top edge of the list. Hidden items
+     * above it leave room to scroll, so any such gap is scrolled away before it is drawn.
+     */
+    private static void pinFirstVideo(ViewGroup watchList) {
+        int minCardHeight = dp(watchList.getContext(), 80f);
+        for (int i = 0; i < watchList.getChildCount(); i++) {
+            View child = watchList.getChildAt(i);
+            if (child.getVisibility() == View.VISIBLE && child.getHeight() >= minCardHeight
+                    && !collapsedHeights.containsKey(child)) {
+                // One pixel stays, so the zero-height title and action items remain bound.
+                int top = child.getTop();
+                if (top >= 0 && top != 1) watchList.scrollBy(0, top - 1);
+                return;
+            }
+        }
+    }
+
+    /**
+     * Returns true when {@code watch_list} is at the very first recommendation video card,
+     * including when {@code canScrollVertically(-1)} still reports true solely because the
+     * hidden {@code related_chip_cloud_container} (153px) or collapsed header items sit above it.
+     */
+    private static boolean isAtFirstVideo(ViewGroup watchList) {
+        if (!watchList.canScrollVertically(-1)) return true;
+
+        boolean sawTopHeader = false;
+        int minCardHeight = dp(watchList.getContext(), 80f);
+        int maxHeaderHeight = dp(watchList.getContext(), 20f);
+        int chipCloudId = Utils.getResourceIdentifier(
+                watchList.getContext(), ResourceType.ID, "related_chip_cloud_container");
+        for (int i = 0; i < watchList.getChildCount(); i++) {
+            View child = watchList.getChildAt(i);
+            if (child.getId() == chipCloudId
+                    || collapsedHeights.containsKey(child)
+                    || (child.getVisibility() == View.VISIBLE && child.getHeight() <= maxHeaderHeight)) {
+                sawTopHeader = true;
+                continue;
+            }
+            if (child.getVisibility() == View.VISIBLE && child.getHeight() >= minCardHeight) {
+                return sawTopHeader && child.getTop() >= -2;
+            }
+        }
+        return false;
+    }
+
     private static void scanWatchList() {
         if (transferring) return;
         ViewGroup watchList = watchListRef.get();
         FrameLayout slot = slotRef.get();
-        if (watchList == null || slot == null) return;
+        FrameLayout titleSlot = titleSlotRef.get();
+        if (watchList == null || slot == null || titleSlot == null) return;
 
         Object activeTree = activeTreeRef.get();
+        Object activeTitleTree = activeTitleTreeRef.get();
         int count = watchList.getChildCount();
         for (int i = 0; i < count; i++) {
             View child = watchList.getChildAt(i);
             if (!isLithoView(child)) continue;
 
             Object tree = getTree(child);
-            boolean match = (activeTree != null && tree == activeTree)
+            boolean matchAction = (activeTree != null && tree == activeTree)
                     || (tree != null && isActionBarView(child));
+            boolean matchTitle = !matchAction
+                    && ((activeTitleTree != null && tree == activeTitleTree)
+                    || (tree != null && isTitleHeaderView(child)));
 
-            if (match) {
+            if (matchAction) {
                 transferToSlot(child, tree, slot);
                 collapse(child);
-            } else {
+            } else if (matchTitle) {
+                transferToTitleSlot(child, tree, titleSlot);
+                collapse(child);
+            } else if (tree != null) {
+                // Only restore once Litho binds a different tree (keep emptied shells collapsed).
                 restoreIfCollapsed(child);
             }
+        }
+    }
+
+    private static void transferToTitleSlot(View listLitho, Object tree, FrameLayout titleSlot) {
+        if (tree == null) return;
+        View titleLitho = titleLithoRef.get();
+        if (titleLitho == null || titleLitho.getParent() != titleSlot
+                || titleLitho.getContext() != listLitho.getContext()) {
+            titleLitho = newLithoView(listLitho, listLitho.getContext());
+            if (titleLitho == null) return;
+            titleSlot.removeAllViews();
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(titleSlot.getContext(), INNER_TITLE_HEIGHT_DP),
+                    Gravity.TOP
+            );
+            titleLitho.setTranslationY(-dp(titleSlot.getContext(), TITLE_TOP_CROP_DP));
+            titleSlot.addView(titleLitho, lp);
+            titleLithoRef = new WeakReference<>(titleLitho);
+        }
+
+        if (getTree(titleLitho) == tree) return;
+
+        transferring = true;
+        try {
+            // gee.M() detaches tree from listLitho after validating context match.
+            setTree(titleLitho, tree);
+            activeTitleTreeRef = new WeakReference<>(tree);
+        } finally {
+            transferring = false;
+        }
+        styleTitleSlot(titleSlot);
+    }
+
+    private static void attachTitleSlotStylizer(FrameLayout titleSlot) {
+        titleSlot.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                if (titleSlotRef.get() != titleSlot) {
+                    titleSlot.getViewTreeObserver().removeOnPreDrawListener(this);
+                    return true;
+                }
+                if (titleSlot.getVisibility() == View.VISIBLE) {
+                    styleTitleSlot(titleSlot);
+                }
+                return true;
+            }
+        });
+    }
+
+    /** Pulls the @channel / views / likes metadata row up closer to the video title. */
+    private static void styleTitleSlot(FrameLayout titleSlot) {
+        try {
+            View titleLitho = titleLithoRef.get();
+            if (!(titleLitho instanceof ViewGroup vg)) return;
+
+            int count = vg.getChildCount();
+            if (count < 2) return;
+
+            int minTop = Integer.MAX_VALUE;
+            int titleBottom = Integer.MAX_VALUE;
+            for (int i = 0; i < count; i++) {
+                View child = vg.getChildAt(i);
+                if (child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0f) continue;
+                if (child.getHeight() <= 0 || child.getBottom() <= 0) continue;
+                // Identify the topmost visible row (the video title itself).
+                if (child.getTop() < minTop) {
+                    minTop = child.getTop();
+                    titleBottom = child.getBottom();
+                }
+            }
+            if (titleBottom == Integer.MAX_VALUE) return;
+
+            int threshold = titleBottom - dp(titleSlot.getContext(), 4f);
+            for (int i = 0; i < count; i++) {
+                View child = vg.getChildAt(i);
+                if (child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0f) continue;
+                if (child.getTop() >= threshold) {
+                    float targetTy = -TITLE_ROW_GAP_TRIM_PX;
+                    if (Math.abs(child.getTranslationY() - targetTy) > 0.5f) {
+                        child.setTranslationY(targetTy);
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "BottomActionBarPatch styleTitleSlot failure", ex);
         }
     }
 
@@ -225,14 +548,14 @@ public class BottomActionBarPatch {
             slot.removeAllViews();
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(slot.getContext(), INNER_STRIP_HEIGHT_DP),
                     Gravity.CENTER_VERTICAL
             );
             slot.addView(slotLitho, lp);
             slotLithoRef = new WeakReference<>(slotLitho);
             subscribeLabelRef = new WeakReference<>(null);
             saveButtonRef = new WeakReference<>(null);
-            reportButtonRef = new WeakReference<>(null);
+            commentsButtonRef = new WeakReference<>(null);
             ensureInlineButtons(slot);
         }
 
@@ -258,6 +581,7 @@ public class BottomActionBarPatch {
                     return true;
                 }
                 if (slot.getVisibility() == View.VISIBLE) {
+                    hidePlaylistPill(slot);
                     styleSlot(slot);
                 }
                 return true;
@@ -305,15 +629,57 @@ public class BottomActionBarPatch {
             saveButtonRef = new WeakReference<>(saveBtn);
         }
 
-        ImageView reportBtn = reportButtonRef.get();
-        if (reportBtn == null || reportBtn.getParent() != slot) {
-            reportBtn = createInlineIconButton(context, "yt_outline_flag_black_24", "Report",
-                    v -> triggerMoreSheetAction(slot, 2));
-            FrameLayout.LayoutParams reportParams = new FrameLayout.LayoutParams(
+        ImageView commentsBtn = commentsButtonRef.get();
+        if (commentsBtn == null || commentsBtn.getParent() != slot) {
+            commentsBtn = CommentsBoxPatch.createStripButton(context);
+            FrameLayout.LayoutParams commentsParams = new FrameLayout.LayoutParams(
                     btnWidth, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END | Gravity.CENTER_VERTICAL);
-            slot.addView(reportBtn, reportParams);
-            reportButtonRef = new WeakReference<>(reportBtn);
+            slot.addView(commentsBtn, commentsParams);
+            commentsButtonRef = new WeakReference<>(commentsBtn);
         }
+
+        ImageView playlistBtn = playlistButtonRef.get();
+        if (playlistBtn == null || playlistBtn.getParent() != slot) {
+            playlistBtn = createInlineIconButton(context, "yt_outline_list_play_arrow_white_24",
+                    "Playlist", v -> togglePlaylist(v.getRootView()));
+            playlistBtn.setVisibility(View.GONE);
+            slot.addView(playlistBtn, new FrameLayout.LayoutParams(
+                    btnWidth, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END | Gravity.CENTER_VERTICAL));
+            playlistButtonRef = new WeakReference<>(playlistBtn);
+        }
+    }
+
+    private static View findById(View scope, String name) {
+        int id = Utils.getResourceIdentifier(scope.getContext(), ResourceType.ID, name);
+        return id == 0 ? null : scope.findViewById(id);
+    }
+
+    /**
+     * Moves the floating "Next" playlist pill off screen. Its visibility is left alone,
+     * because that still says whether a playlist is playing.
+     */
+    private static void hidePlaylistPill(View slot) {
+        View pill = findById(slot.getRootView(), "playlist_entry_point_container");
+        if (pill != null && pill.getTranslationY() != 10000f) pill.setTranslationY(10000f);
+    }
+
+    /** The open playlist panel, or null. */
+    private static View findPlaylistPanel(View root) {
+        View item = findById(root, "playlist_panel_video_item");
+        if (item == null || !item.isShown()) return null;
+        int panelId = Utils.getResourceIdentifier(root.getContext(), ResourceType.ID, "engagement_panel");
+        for (android.view.ViewParent p = item.getParent(); p instanceof View view; p = p.getParent()) {
+            if (view.getId() == panelId) return view;
+        }
+        return null;
+    }
+
+    private static void togglePlaylist(View root) {
+        View panel = findPlaylistPanel(root);
+        View target = panel != null
+                ? findById(panel, "close_button")
+                : findById(root, "playlist_entry_point_container");
+        if (target != null) target.performClick();
     }
 
     private static ImageView createInlineIconButton(Context context, String drawableName,
@@ -522,9 +888,8 @@ public class BottomActionBarPatch {
         stack.push(root);
         while (!stack.isEmpty()) {
             View v = stack.pop();
-            if (v.isClickable()) {
-                int state = subscribeState(v);
-                if (state != 0) return v;
+            if (v.isClickable() && subtreeSubscribeState(v) != 0) {
+                return v;
             }
             if (v instanceof ViewGroup vg) {
                 for (int i = 0; i < vg.getChildCount(); i++) {
@@ -535,20 +900,61 @@ public class BottomActionBarPatch {
         return null;
     }
 
+    /** Checks the view and its descendants (multi-collaborator buttons put "Subscribe" on a child). */
+    private static int subtreeSubscribeState(View root) {
+        int self = subscribeState(root);
+        if (self != 0) return self;
+        if (!(root instanceof ViewGroup vg)) return 0;
+        java.util.ArrayDeque<View> stack = new java.util.ArrayDeque<>();
+        for (int i = 0; i < vg.getChildCount(); i++) {
+            stack.push(vg.getChildAt(i));
+        }
+        while (!stack.isEmpty()) {
+            View v = stack.pop();
+            int state = subscribeState(v);
+            if (state != 0) return state;
+            if (v instanceof ViewGroup childGroup) {
+                for (int i = 0; i < childGroup.getChildCount(); i++) {
+                    stack.push(childGroup.getChildAt(i));
+                }
+            }
+        }
+        return 0;
+    }
+
     /** Returns -1 for "Subscribe", +1 for "Subscribed", 0 if not a subscribe button. */
     private static int subscribeState(View v) {
-        CharSequence desc = v.getContentDescription();
+        int state = subscribeStateText(v.getContentDescription());
+        if (state != 0) return state;
+        // Litho sometimes exposes "Subscribe" only via AccessibilityNodeInfo (e.g. multi-collab videos).
+        if (v.getClass().getName().endsWith("ComponentHost")) {
+            try {
+                AccessibilityNodeInfo info = v.createAccessibilityNodeInfo();
+                if (info != null) {
+                    state = subscribeStateText(info.getContentDescription());
+                    if (state != 0) return state;
+                    return subscribeStateText(info.getText());
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return 0;
+    }
+
+    private static int subscribeStateText(CharSequence desc) {
         if (desc == null || desc.length() == 0) return 0;
         String lower = desc.toString().toLowerCase();
         if (lower.contains("subscribers")) return 0;
         if (lower.contains("unsubscribe")
-                || lower.startsWith("subscribed")
-                || lower.equals("subscribed")
+                || lower.contains("subscribed")
                 || lower.startsWith("current setting")
-                || lower.startsWith("manage subscription")) {
+                || lower.startsWith("manage subscription")
+                || lower.contains("personalised notification")
+                || lower.contains("personalized notification")) {
             return 1;
         }
-        if (lower.startsWith("subscribe ") || lower.equals("subscribe")) {
+        if (lower.contains("subscribe")
+                || lower.startsWith("subscri")) {
             return -1;
         }
         return 0;
@@ -561,7 +967,7 @@ public class BottomActionBarPatch {
             return;
         }
 
-        int state = subscribeState(subscribeBtn);
+        int state = subtreeSubscribeState(subscribeBtn);
         if (state == 0) {
             if (overlay != null) overlay.setVisibility(View.GONE);
             return;
@@ -588,7 +994,7 @@ public class BottomActionBarPatch {
                 if (slotLitho instanceof ViewGroup vg) {
                     View btn = findSubscribeButton(vg);
                     if (btn == null) return;
-                    if (subscribeState(btn) > 0) {
+                    if (subtreeSubscribeState(btn) > 0) {
                         // Subscribed: the button only opens the notifications menu.
                         triggerSheetAction(slot, btn, 3);
                     } else {
@@ -733,12 +1139,15 @@ public class BottomActionBarPatch {
         }
         boolean hasMore = moreButtonRef.get() != null;
         ImageView saveBtn = saveButtonRef.get();
-        ImageView reportBtn = reportButtonRef.get();
+        ImageView commentsBtn = commentsButtonRef.get();
         if (saveBtn != null) saveBtn.setVisibility(hasMore ? View.VISIBLE : View.GONE);
-        if (reportBtn != null) reportBtn.setVisibility(hasMore ? View.VISIBLE : View.GONE);
+        // Always keep the comments icon visible on the strip (white or muted disabled color).
+        if (commentsBtn != null) commentsBtn.setVisibility(View.VISIBLE);
 
-        // First mark hidden vs visible.
+        // First mark hidden vs visible and locate Share & Like slots.
         boolean[] hidden = new boolean[count];
+        int shareIdx = -1;
+        int likeIdx = -1;
         for (int i = 0; i < count; i++) {
             View child = actionRow.getChildAt(i);
             hidden[i] = shouldHideAction(child);
@@ -751,23 +1160,105 @@ public class BottomActionBarPatch {
                 if (child.getVisibility() != View.VISIBLE) child.setVisibility(View.VISIBLE);
                 if (child.getAlpha() != 1f) child.setAlpha(1f);
                 child.setEnabled(true);
+                if (shareIdx < 0 && subtreeContainsDesc(child, "share", true)) {
+                    shareIdx = i;
+                } else if (likeIdx < 0 && subtreeContainsDesc(child, "like this video", false)) {
+                    likeIdx = i;
+                }
             }
         }
 
-        // Pack visible buttons flush to the left of our inline Save and Report buttons.
-        int reservedRight = hasMore ? 2 * dp(slot.getContext(), ACTION_BUTTON_WIDTH_DP) : 0;
-        int cursorRight = rowRight - reservedRight;
-        for (int i = count - 1; i >= 0; i--) {
-            if (hidden[i]) continue;
-            View child = actionRow.getChildAt(i);
-            int width = child.getWidth();
-            if (width <= 0) continue;
-            float targetTx = (cursorRight - width) - child.getLeft();
-            if (Math.abs(child.getTranslationX() - targetTx) > 0.5f) {
-                child.setTranslationX(targetTx);
+        // Pack right-to-left: [Like] [Comments] [Download/other...] [Save] [Share]
+        // (swaps Comments and Share compared to the old [Like] [Share] [Download] [Save] [Comments]).
+        int btnWidth = dp(slot.getContext(), ACTION_BUTTON_WIDTH_DP);
+        int slotWidth = slot.getWidth();
+        int[] slotLoc = new int[2];
+        int[] rowLoc = new int[2];
+        slot.getLocationInWindow(slotLoc);
+        actionRow.getLocationInWindow(rowLoc);
+        int rowRightInSlot = (rowLoc[0] - slotLoc[0]) + rowRight;
+
+        int cursorRight = rowRight;
+        if (shareIdx >= 0) {
+            View shareChild = actionRow.getChildAt(shareIdx);
+            int w = shareChild.getWidth();
+            if (w > 0) {
+                setTranslationX(shareChild, (cursorRight - w) - shareChild.getLeft());
+                cursorRight -= w;
             }
-            cursorRight -= width;
         }
+        if (saveBtn != null && hasMore) {
+            int saveRightMargin = Math.max(0, (slotWidth - rowRightInSlot) + (rowRight - cursorRight));
+            setRightMargin(saveBtn, saveRightMargin);
+            cursorRight -= btnWidth;
+        }
+        for (int i = count - 1; i >= 0; i--) {
+            if (hidden[i] || i == shareIdx || i == likeIdx) continue;
+            View child = actionRow.getChildAt(i);
+            int w = child.getWidth();
+            if (w <= 0) continue;
+            setTranslationX(child, (cursorRight - w) - child.getLeft());
+            cursorRight -= w;
+        }
+        if (commentsBtn != null) {
+            int commentsRightMargin = Math.max(0, (slotWidth - rowRightInSlot) + (rowRight - cursorRight));
+            setRightMargin(commentsBtn, commentsRightMargin);
+            cursorRight -= btnWidth;
+        }
+        if (likeIdx >= 0) {
+            View likeChild = actionRow.getChildAt(likeIdx);
+            int w = likeChild.getWidth();
+            if (w > 0) {
+                setTranslationX(likeChild, (cursorRight - w) - likeChild.getLeft());
+                cursorRight -= w;
+            }
+        }
+        ImageView playlistBtn = playlistButtonRef.get();
+        if (playlistBtn != null) {
+            View root = slot.getRootView();
+            View bar = findById(root, "playlist_entry_point_bar");
+            boolean playlist = (bar != null && bar.getHeight() > 0 && bar.isShown())
+                    || findPlaylistPanel(root) != null;
+            int visibility = playlist ? View.VISIBLE : View.GONE;
+            if (playlistBtn.getVisibility() != visibility) playlistBtn.setVisibility(visibility);
+            setRightMargin(playlistBtn,
+                    Math.max(0, (slotWidth - rowRightInSlot) + (rowRight - cursorRight)));
+        }
+    }
+
+    private static void setTranslationX(View view, float targetTx) {
+        if (Math.abs(view.getTranslationX() - targetTx) > 0.5f) {
+            view.setTranslationX(targetTx);
+        }
+    }
+
+    private static void setRightMargin(View view, int rightMargin) {
+        if (view.getLayoutParams() instanceof FrameLayout.LayoutParams lp
+                && lp.rightMargin != rightMargin) {
+            lp.rightMargin = rightMargin;
+            view.setLayoutParams(lp);
+        }
+    }
+
+    private static boolean subtreeContainsDesc(View root, String target, boolean exact) {
+        java.util.ArrayDeque<View> stack = new java.util.ArrayDeque<>();
+        stack.push(root);
+        while (!stack.isEmpty()) {
+            View v = stack.pop();
+            CharSequence desc = v.getContentDescription();
+            if (desc != null && desc.length() > 0) {
+                String lower = desc.toString().toLowerCase();
+                if (exact ? lower.equals(target) : lower.contains(target)) {
+                    return true;
+                }
+            }
+            if (v instanceof ViewGroup vg) {
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    stack.push(vg.getChildAt(i));
+                }
+            }
+        }
+        return false;
     }
 
     private static void collapse(View child) {
@@ -800,13 +1291,15 @@ public class BottomActionBarPatch {
     }
 
     /**
-     * Identifies the watch-page channel/action strip item in {@code watch_list}:
-     * contains a Subscribe/Unsubscribe/Manage subscriptions control AND a video action
-     * control (Like or Share).
+     * Identifies the watch-page channel/action strip item in {@code watch_list}.
+     * Matches either (Like + Dislike/Share) — which handles multi-collaborator videos whose
+     * subscribe button wording/layout differs — or (Subscribe + any video action).
      */
     private static boolean isActionBarView(View root) {
         boolean hasSubscribe = false;
-        boolean hasAction = false;
+        boolean hasLike = false;
+        boolean hasDislike = false;
+        boolean hasShare = false;
 
         java.util.ArrayDeque<View> stack = new java.util.ArrayDeque<>();
         stack.push(root);
@@ -814,19 +1307,23 @@ public class BottomActionBarPatch {
             View v = stack.pop();
             if (!hasSubscribe && subscribeState(v) != 0) {
                 hasSubscribe = true;
-            } else if (!hasAction) {
-                CharSequence desc = v.getContentDescription();
-                if (desc != null && desc.length() > 0) {
-                    String lower = desc.toString().toLowerCase();
-                    if (lower.contains("like this video")
-                            || lower.equals("dislike this video")
-                            || lower.equals("remove dislike")
-                            || lower.equals("share")) {
-                        hasAction = true;
-                    }
+            }
+            CharSequence desc = v.getContentDescription();
+            if (desc != null && desc.length() > 0) {
+                String lower = desc.toString().toLowerCase();
+                if (!hasLike && lower.contains("like this video")) {
+                    hasLike = true;
+                } else if (!hasDislike && (lower.equals("dislike this video")
+                        || lower.equals("remove dislike"))) {
+                    hasDislike = true;
+                } else if (!hasShare && lower.equals("share")) {
+                    hasShare = true;
                 }
             }
-            if (hasSubscribe && hasAction) return true;
+            if ((hasLike && (hasDislike || hasShare))
+                    || (hasSubscribe && (hasLike || hasDislike || hasShare))) {
+                return true;
+            }
             if (v instanceof ViewGroup vg) {
                 for (int i = 0; i < vg.getChildCount(); i++) {
                     stack.push(vg.getChildAt(i));
@@ -834,6 +1331,73 @@ public class BottomActionBarPatch {
             }
         }
         return false;
+    }
+
+    /**
+     * Identifies the watch-page video title/channel/views header row in {@code watch_list}.
+     * Matches compact rows (<= 180dp) carrying view/like/more metadata without recommendation
+     * card markers ("action menu", "go to channel", middle-dot separator) or action-strip buttons.
+     */
+    private static boolean isTitleHeaderView(View root) {
+        int height = root.getHeight();
+        if (height > dp(root.getContext(), 180f)) return false;
+
+        boolean hasMetadata = false;
+        java.util.ArrayDeque<View> stack = new java.util.ArrayDeque<>();
+        stack.push(root);
+        while (!stack.isEmpty()) {
+            View v = stack.pop();
+            if (v.getContentDescription() != null) {
+                String lower = v.getContentDescription().toString().toLowerCase();
+                if (isDisallowedTitleMarker(lower)) return false;
+                if (isTitleMetadataMarker(lower)) hasMetadata = true;
+            }
+            if (v instanceof TextView tv && tv.getText() != null) {
+                String lower = tv.getText().toString().toLowerCase();
+                if (isDisallowedTitleMarker(lower)) return false;
+                if (isTitleMetadataMarker(lower)) hasMetadata = true;
+            }
+            if (v.getClass().getName().endsWith("ComponentHost")) {
+                try {
+                    AccessibilityNodeInfo info = v.createAccessibilityNodeInfo();
+                    if (info != null) {
+                        if (info.getContentDescription() != null) {
+                            String lower = info.getContentDescription().toString().toLowerCase();
+                            if (isDisallowedTitleMarker(lower)) return false;
+                            if (isTitleMetadataMarker(lower)) hasMetadata = true;
+                        }
+                        if (info.getText() != null) {
+                            String lower = info.getText().toString().toLowerCase();
+                            if (isDisallowedTitleMarker(lower)) return false;
+                            if (isTitleMetadataMarker(lower)) hasMetadata = true;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (v instanceof ViewGroup vg) {
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    stack.push(vg.getChildAt(i));
+                }
+            }
+        }
+        return hasMetadata;
+    }
+
+    private static boolean isDisallowedTitleMarker(String lower) {
+        return lower.equals("action menu")
+                || lower.startsWith("go to channel")
+                || lower.contains("like this video")
+                || lower.equals("dislike this video")
+                || lower.equals("remove dislike")
+                || lower.contains(" · ");
+    }
+
+    private static boolean isTitleMetadataMarker(String lower) {
+        return lower.contains(" views")
+                || lower.contains(" watching")
+                || lower.contains(" likes")
+                || lower.endsWith(" more");
     }
 
     private static boolean isLithoView(View view) {

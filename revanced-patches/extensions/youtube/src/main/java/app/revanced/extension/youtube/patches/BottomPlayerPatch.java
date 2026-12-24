@@ -1,11 +1,13 @@
 package app.revanced.extension.youtube.patches;
 
 import android.graphics.Rect;
+import android.view.MotionEvent;
 
 import java.lang.reflect.Field;
 
 import app.revanced.extension.shared.Logger;
 import app.revanced.extension.youtube.settings.Settings;
+import app.revanced.extension.youtube.shared.PlayerType;
 
 /**
  * One-handed mode: moves the watch page player to the bottom of the screen, just above the
@@ -23,6 +25,38 @@ public class BottomPlayerPatch {
     private static Field playerField;
     private static Field panelField;
     private static boolean fieldsResolved;
+    private static volatile Rect lastPanelRect;
+    private static boolean blockingWatchPanelDrag;
+
+    /** Returns true when portrait bottom-player watch mode is active. */
+    public static boolean isBottomPlayerActive() {
+        return Settings.BOTTOM_PLAYER.get()
+                && PlayerType.getCurrent() == PlayerType.WATCH_WHILE_MAXIMIZED;
+    }
+
+    /**
+     * Prevents {@code NextGenWatchLayout.onInterceptTouchEvent} from hijacking gestures that
+     * start inside the recommendations panel above the bottom player (e.g. pulling down at the
+     * top of {@code watch_list}, which erroneously triggers portrait fullscreen).
+     * Gestures starting on the bottom video player itself are left untouched.
+     */
+    public static boolean shouldIgnoreWatchDrag(MotionEvent event) {
+        if (!isBottomPlayerActive() || event == null) {
+            blockingWatchPanelDrag = false;
+            return false;
+        }
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            Rect panel = lastPanelRect;
+            blockingWatchPanelDrag = panel != null
+                    && panel.contains(Math.round(event.getX()), Math.round(event.getY()));
+        }
+        boolean block = blockingWatchPanelDrag;
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            blockingWatchPanelDrag = false;
+        }
+        return block;
+    }
 
     /**
      * Injection point. Called with the {@code opq} instance just before listeners are notified.
@@ -66,6 +100,7 @@ public class BottomPlayerPatch {
 
             panel.top = originalTop;
             panel.bottom = newTop;
+            lastPanelRect = new Rect(panel);
             BottomActionBarPatch.showAt(newBottom);
         } catch (Exception ex) {
             Logger.printException(() -> "adjustLayoutRects failure", ex);
