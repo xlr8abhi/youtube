@@ -24,20 +24,19 @@ class ClassicSwipeController(
     private var lastOnDownEvent: MotionEvent? = null
 
     override val shouldForceInterceptEvents: Boolean
-        get() = currentSwipe == SwipeDetector.SwipeDirection.VERTICAL
+        get() = didConsumeSwipe && (
+            currentSwipe == SwipeDetector.SwipeDirection.VERTICAL ||
+                currentSwipe == SwipeDetector.SwipeDirection.HORIZONTAL
+            )
 
-    override fun isInSwipeZone(motionEvent: MotionEvent): Boolean {
-        val inVolumeZone = if (controller.config.enableVolumeControls) {
+    override fun isInSwipeZone(motionEvent: MotionEvent): Boolean =
+        motionEvent.toPoint() in controller.zones.playerArea
+
+    override fun isInVerticalSwipeZone(motionEvent: MotionEvent): Boolean {
+        val inVolumeZone = controller.config.enableVolumeControls &&
             (motionEvent.toPoint() in controller.zones.volume)
-        } else {
-            false
-        }
-        val inBrightnessZone = if (controller.config.enableBrightnessControl) {
+        val inBrightnessZone = controller.config.enableBrightnessControl &&
             (motionEvent.toPoint() in controller.zones.brightness)
-        } else {
-            false
-        }
-
         return inVolumeZone || inBrightnessZone
     }
 
@@ -67,31 +66,26 @@ class ClassicSwipeController(
     }
 
     override fun onSingleTapUp(motionEvent: MotionEvent): Boolean {
-        MotionEvent.obtain(motionEvent).let {
-            it.action = MotionEvent.ACTION_DOWN
-            controller.dispatchDownstreamTouchEvent(it)
-            it.recycle()
+        if (isInVerticalSwipeZone(motionEvent)) {
+            MotionEvent.obtain(motionEvent).let {
+                it.action = MotionEvent.ACTION_DOWN
+                controller.dispatchDownstreamTouchEvent(it)
+                it.recycle()
+            }
         }
 
         return false
     }
 
     override fun onDoubleTapEvent(motionEvent: MotionEvent): Boolean {
-        MotionEvent.obtain(motionEvent).let {
-            controller.dispatchDownstreamTouchEvent(it)
-            it.recycle()
+        if (isInVerticalSwipeZone(motionEvent)) {
+            MotionEvent.obtain(motionEvent).let {
+                controller.dispatchDownstreamTouchEvent(it)
+                it.recycle()
+            }
         }
 
         return super.onDoubleTapEvent(motionEvent)
-    }
-
-    override fun onLongPress(motionEvent: MotionEvent) {
-        MotionEvent.obtain(motionEvent).let {
-            controller.dispatchDownstreamTouchEvent(it)
-            it.recycle()
-        }
-
-        super.onLongPress(motionEvent)
     }
 
     override fun onSwipe(
@@ -99,10 +93,14 @@ class ClassicSwipeController(
         to: MotionEvent,
         distanceX: Double,
         distanceY: Double,
-    ): Boolean {
-        // cancel if not vertical
-        if (currentSwipe != SwipeDetector.SwipeDirection.VERTICAL) return false
-        return when (from.toPoint()) {
+    ): Boolean = when (currentSwipe) {
+        SwipeDetector.SwipeDirection.HORIZONTAL ->
+            if (from.toPoint() in controller.zones.playerArea) {
+                updateHorizontalSeek(from, to)
+            } else {
+                false
+            }
+        SwipeDetector.SwipeDirection.VERTICAL -> when (from.toPoint()) {
             in controller.zones.volume -> {
                 scrollVolume(distanceY)
                 true
@@ -113,5 +111,6 @@ class ClassicSwipeController(
             }
             else -> false
         }
+        else -> false
     }
 }

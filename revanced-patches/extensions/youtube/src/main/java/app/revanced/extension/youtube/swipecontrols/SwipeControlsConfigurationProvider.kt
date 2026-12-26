@@ -16,10 +16,11 @@ class SwipeControlsConfigurationProvider {
     //region swipe enable
     /**
      * Indicates whether swipe controls are enabled globally.
-     * Returns true if either volume or brightness controls are enabled and the video is in fullscreen mode.
+     * Returns true if either volume or brightness controls are enabled and the video player is active
+     * (fullscreen or normal maximized portrait player).
      */
     val enableSwipeControls: Boolean
-        get() = (enableVolumeControls || enableBrightnessControl) && isFullscreenVideo
+        get() = (enableVolumeControls || enableBrightnessControl) && isPlayerActive
 
     /**
      * Indicates whether swipe controls for adjusting volume are enabled.
@@ -32,19 +33,20 @@ class SwipeControlsConfigurationProvider {
     val enableBrightnessControl = Settings.SWIPE_BRIGHTNESS.get()
 
     /**
-     * Checks if the video player is currently in fullscreen mode.
+     * Checks if the video player is currently active (fullscreen or maximized).
      */
-    private val isFullscreenVideo: Boolean
+    private val isPlayerActive: Boolean
         get() = PlayerType.current == PlayerType.WATCH_WHILE_FULLSCREEN
+            || PlayerType.current == PlayerType.WATCH_WHILE_MAXIMIZED
     //endregion
 
     //region keys enable
     /**
      * Indicates whether volume key controls should be overridden by swipe controls.
-     * Returns true if volume controls are enabled and the video is in fullscreen mode.
+     * Returns true if volume controls are enabled and the video player is active.
      */
     val overwriteVolumeKeyControls: Boolean
-        get() = enableVolumeControls && isFullscreenVideo
+        get() = enableVolumeControls && isPlayerActive
     //endregion
 
     //region gesture adjustments

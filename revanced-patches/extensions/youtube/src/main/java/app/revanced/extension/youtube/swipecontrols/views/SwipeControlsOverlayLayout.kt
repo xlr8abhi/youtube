@@ -7,18 +7,27 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.RelativeLayout
+import android.widget.TextView
 import app.revanced.extension.shared.ResourceType
 import app.revanced.extension.shared.StringRef.str
 import app.revanced.extension.shared.Utils
+import app.revanced.extension.youtube.shared.PlayerType
 import app.revanced.extension.youtube.swipecontrols.SwipeControlsConfigurationProvider
+import app.revanced.extension.youtube.swipecontrols.SwipeControlsHostActivity
 import app.revanced.extension.youtube.swipecontrols.misc.SwipeControlsOverlay
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
@@ -66,6 +75,7 @@ class SwipeControlsOverlayLayout(
     private val horizontalProgressView: HorizontalProgressView
     private val verticalBrightnessProgressView: VerticalProgressView
     private val verticalVolumeProgressView: VerticalProgressView
+    private val seekFeedbackView: TextView
 
     init {
         // Initialize circular progress bar.
@@ -146,6 +156,26 @@ class SwipeControlsOverlayLayout(
             visibility = GONE // Initially hidden.
         }
         addView(verticalVolumeProgressView)
+
+        seekFeedbackView = TextView(context).apply {
+            setTextColor(config.overlayTextColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, max(14, config.overlayTextSize + 4).toFloat())
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            val hPad = 16f.toDisplayPixels().toInt()
+            val vPad = 8f.toDisplayPixels().toInt()
+            setPadding(hPad, vPad, hPad, vPad)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 12f.toDisplayPixels()
+                setColor(config.overlayBackgroundOpacity)
+            }
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                addRule(CENTER_IN_PARENT, TRUE)
+            }
+            visibility = GONE
+        }
+        addView(seekFeedbackView)
     }
 
     // Handler and callback for hiding progress bars.
@@ -155,6 +185,47 @@ class SwipeControlsOverlayLayout(
         horizontalProgressView.visibility = GONE
         verticalBrightnessProgressView.visibility = GONE
         verticalVolumeProgressView.visibility = GONE
+        seekFeedbackView.visibility = GONE
+    }
+
+    private val overlayLocation = IntArray(2)
+
+    private fun positionViewForCurrentPlayer(view: View, fullscreenCenterVertical: Boolean) {
+        val lp = view.layoutParams as? LayoutParams ?: return
+        val isVerticalEdgeBar = view === verticalBrightnessProgressView || view === verticalVolumeProgressView
+        val isPortrait = PlayerType.current == PlayerType.WATCH_WHILE_MAXIMIZED
+        val playerRect = if (isPortrait) {
+            (context as? SwipeControlsHostActivity)?.zones?.playerWindowRect()
+        } else {
+            null
+        }
+        if (isPortrait && playerRect != null) {
+            getLocationInWindow(overlayLocation)
+            val playerTopInOverlay = (playerRect.y - overlayLocation[1]).coerceAtLeast(0)
+            lp.removeRule(CENTER_IN_PARENT)
+            lp.removeRule(CENTER_VERTICAL)
+            if (!isVerticalEdgeBar) {
+                lp.addRule(CENTER_HORIZONTAL, TRUE)
+            }
+            lp.topMargin = playerTopInOverlay + 12f.toDisplayPixels().toInt()
+        } else if (isVerticalEdgeBar) {
+            lp.removeRule(CENTER_IN_PARENT)
+            lp.removeRule(CENTER_HORIZONTAL)
+            lp.addRule(CENTER_VERTICAL, TRUE)
+            lp.topMargin = 0
+        } else {
+            if (fullscreenCenterVertical) {
+                lp.removeRule(CENTER_HORIZONTAL)
+                lp.addRule(CENTER_IN_PARENT, TRUE)
+                lp.topMargin = 0
+            } else {
+                lp.removeRule(CENTER_IN_PARENT)
+                lp.removeRule(CENTER_VERTICAL)
+                lp.addRule(CENTER_HORIZONTAL, TRUE)
+                lp.topMargin = 20f.toDisplayPixels().toInt()
+            }
+        }
+        view.layoutParams = lp
     }
 
     /**
@@ -173,6 +244,11 @@ class SwipeControlsOverlayLayout(
                     verticalVolumeProgressView
             else -> horizontalProgressView
         }
+        val useCenterInFullscreen = viewToShow === circularProgressView ||
+            viewToShow === verticalBrightnessProgressView ||
+            viewToShow === verticalVolumeProgressView ||
+            config.overlayStyle.isHorizontalMinimalCenter
+        positionViewForCurrentPlayer(viewToShow, useCenterInFullscreen)
         viewToShow.apply {
             // Set the appropriate progress color.
             if (this is CircularProgressView || this is HorizontalProgressView) {
@@ -218,6 +294,30 @@ class SwipeControlsOverlayLayout(
             }
             val displayText = if (config.overlayStyle.isVertical) "$clampedProgress" else "$clampedProgress%"
             showFeedbackView(displayText, clampedProgress, 100, icon, isBrightness = true)
+        }
+    }
+
+    // Handle horizontal seek change.
+    override fun onSeekChanged(deltaMillis: Long, targetMillis: Long, durationMillis: Long) {
+        feedbackHideHandler.removeCallbacks(feedbackHideCallback)
+        feedbackHideHandler.postDelayed(feedbackHideCallback, config.overlayShowTimeoutMillis)
+        positionViewForCurrentPlayer(seekFeedbackView, fullscreenCenterVertical = true)
+        val sign = if (deltaMillis >= 0) "+" else "-"
+        val deltaText = "$sign${formatTime(abs(deltaMillis))}"
+        val targetText = formatTime(targetMillis)
+        seekFeedbackView.text = "$deltaText  ($targetText)"
+        seekFeedbackView.visibility = VISIBLE
+    }
+
+    private fun formatTime(millis: Long): String {
+        val totalSeconds = (millis / 1000L).coerceAtLeast(0L)
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%02d:%02d", minutes, seconds)
         }
     }
 

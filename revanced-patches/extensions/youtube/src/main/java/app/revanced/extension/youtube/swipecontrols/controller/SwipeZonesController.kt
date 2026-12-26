@@ -5,8 +5,10 @@ import android.util.TypedValue
 import android.view.ViewGroup
 import app.revanced.extension.shared.ResourceType
 import app.revanced.extension.shared.Utils
+import app.revanced.extension.youtube.shared.PlayerType
 import app.revanced.extension.youtube.swipecontrols.misc.Rectangle
 import app.revanced.extension.youtube.swipecontrols.misc.applyDimension
+import java.lang.ref.WeakReference
 import kotlin.math.min
 
 /**
@@ -28,9 +30,9 @@ import kotlin.math.min
  * X- Axis:
  *  0    xBrigStart    xBrigEnd    xVolStart     xVolEnd   screenWidth
  *  |          |            |          |            |          |
- *  |   20dp   |    3/8     |    2/8   |    3/8     |   20dp   |
+ *  |  sideDead|    1/3     |    1/3   |    1/3     | sideDead |
  *  | <------> |  <------>  | <------> |  <------>  | <------> |
- *  |   dead   | brightness |   dead   |   volume   |   dead   |
+ *  |   dead   | brightness |  middle  |   volume   |   dead   |
  *             | <--------------------------------> |
  *                              1/1
  */
@@ -61,24 +63,40 @@ class SwipeZonesController(
         host, ResourceType.ID, "player_view")
 
     /**
-     * current bounding rectangle of the player
+     * reference to R.id.player_view
      */
-    private var playerRect: Rectangle? = null
+    private var playerViewRef: WeakReference<ViewGroup> = WeakReference(null)
+
+    private val windowLocation = IntArray(2)
 
     /**
      * rectangle of the area that is effectively usable for swipe controls
      */
     private val effectiveSwipeRect: Rectangle
         get() {
-            maybeAttachPlayerBoundsListener()
-            val p = if (playerRect != null) playerRect!! else fallbackScreenRect()
+            val p = computePlayerRect() ?: fallbackScreenRect()
+            val isFullscreen = PlayerType.current == PlayerType.WATCH_WHILE_FULLSCREEN
+            val sideDead = if (isFullscreen) _20dp else 0
+            val topDead = if (isFullscreen) _40dp else min(_20dp, p.height / 6)
+            val bottomDead = if (isFullscreen) _80dp else min(_20dp, p.height / 6)
             return Rectangle(
-                p.x + _20dp,
-                p.y + _40dp,
-                p.width - _20dp,
-                p.height - _20dp - _80dp,
+                p.x + sideDead,
+                p.y + topDead,
+                (p.width - sideDead * 2).coerceAtLeast(0),
+                (p.height - topDead - bottomDead).coerceAtLeast(0),
             )
         }
+
+    /**
+     * the full usable rectangle of the player (for horizontal seek gestures)
+     */
+    val playerArea: Rectangle
+        get() = effectiveSwipeRect
+
+    /**
+     * the raw window-coordinate rectangle of the player view, or null if not visible
+     */
+    fun playerWindowRect(): Rectangle? = computePlayerRect()
 
     /**
      * the rectangle of the volume control zone
@@ -86,7 +104,7 @@ class SwipeZonesController(
     val volume: Rectangle
         get() {
             val eRect = effectiveSwipeRect
-            val zoneWidth = (eRect.width * 3) / 8
+            val zoneWidth = eRect.width / 3
             return Rectangle(
                 eRect.right - zoneWidth,
                 eRect.top,
@@ -100,47 +118,40 @@ class SwipeZonesController(
      */
     val brightness: Rectangle
         get() {
-            val zoneWidth = (effectiveSwipeRect.width * 3) / 8
+            val eRect = effectiveSwipeRect
+            val zoneWidth = eRect.width / 3
             return Rectangle(
-                effectiveSwipeRect.left,
-                effectiveSwipeRect.top,
+                eRect.left,
+                eRect.top,
                 zoneWidth,
-                effectiveSwipeRect.height,
+                eRect.height,
             )
         }
 
-    /**
-     * try to attach a listener to the player_view and update the player rectangle.
-     * once a listener is attached, this function does nothing
-     */
-    private fun maybeAttachPlayerBoundsListener() {
-        if (playerRect != null) return
-        host.findViewById<ViewGroup>(playerViewId)?.let {
-            onPlayerViewLayout(it)
-            it.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                onPlayerViewLayout(it)
+    private fun computePlayerRect(): Rectangle? {
+        var playerView = playerViewRef.get()
+        if (playerView == null || !playerView.isAttachedToWindow) {
+            playerView = host.findViewById(playerViewId)
+            if (playerView != null) {
+                playerViewRef = WeakReference(playerView)
             }
         }
-    }
+        val pv = playerView ?: return null
+        if (!pv.isShown || pv.width <= 0 || pv.height <= 0) return null
 
-    /**
-     * update the player rectangle on player_view layout
-     *
-     * @param playerView the player view
-     */
-    private fun onPlayerViewLayout(playerView: ViewGroup) {
-        playerView.getChildAt(0)?.let { playerSurface ->
-            // the player surface is centered in the player view
-            // figure out the width of the surface including the padding (same on the left and right side)
-            // and use that width for the player rectangle size
-            // this automatically excludes any engagement panel from the rect
-            val playerWidthWithPadding = playerSurface.width + (playerSurface.x.toInt() * 2)
-            playerRect = Rectangle(
-                playerView.x.toInt(),
-                playerView.y.toInt(),
-                min(playerView.width, playerWidthWithPadding),
-                playerView.height,
-            )
+        pv.getLocationInWindow(windowLocation)
+        val surface = pv.getChildAt(0)
+        val width = if (surface != null && surface.width > 0) {
+            val playerWidthWithPadding = surface.width + (surface.x.toInt() * 2)
+            min(pv.width, playerWidthWithPadding)
+        } else {
+            pv.width
         }
+        return Rectangle(
+            windowLocation[0],
+            windowLocation[1],
+            width,
+            pv.height,
+        )
     }
 }

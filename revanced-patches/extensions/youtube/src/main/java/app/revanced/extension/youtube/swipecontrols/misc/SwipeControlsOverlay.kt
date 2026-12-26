@@ -20,6 +20,15 @@ interface SwipeControlsOverlay {
     fun onBrightnessChanged(brightness: Double)
 
     /**
+     * called when a horizontal seek gesture updates the target playback position
+     *
+     * @param deltaMillis relative seek offset in milliseconds (positive = forward, negative = backward)
+     * @param targetMillis target playback position in milliseconds
+     * @param durationMillis total video duration in milliseconds
+     */
+    fun onSeekChanged(deltaMillis: Long, targetMillis: Long, durationMillis: Long)
+
+    /**
      * called when a new swipe-session has started
      */
     fun onEnterSwipeSession()

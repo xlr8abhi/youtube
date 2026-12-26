@@ -23,6 +23,7 @@ import app.revanced.extension.shared.Logger;
 import app.revanced.extension.shared.ResourceType;
 import app.revanced.extension.shared.Utils;
 import app.revanced.extension.youtube.settings.Settings;
+import app.revanced.extension.youtube.shared.NavigationBar;
 import app.revanced.extension.youtube.shared.PlayerType;
 
 /**
@@ -35,9 +36,8 @@ public class LibrarySearchFabPatch {
     private static final float FAB_SIZE_DP = 56f;
     private static final float MARGIN_END_DP = 20f;
     private static final float MARGIN_BOTTOM_DP = 24f;
-    private static final int EXTRA_BOTTOM_OFFSET_PX = 470;
-    private static final int EXTRA_END_OFFSET_PX = 160;
-    private static final float MINIPLAYER_CLEARANCE_DP = 112f;
+    private static final int EXTRA_BOTTOM_OFFSET_PX = 770;
+    private static final int EXTRA_END_OFFSET_PX = 220;
 
     private static WeakReference<Activity> activityRef = new WeakReference<>(null);
     private static WeakReference<View> fabRef = new WeakReference<>(null);
@@ -153,21 +153,10 @@ public class LibrarySearchFabPatch {
                 lastLibraryVisible = true;
             }
 
-            boolean show = !hasBackButton && lastLibraryVisible;
+            boolean show = (!hasBackButton && lastLibraryVisible) || NavigationBar.isSearchBarActive();
             int targetVisibility = show ? View.VISIBLE : View.GONE;
             if (fab.getVisibility() != targetVisibility) {
                 fab.setVisibility(targetVisibility);
-            }
-
-            if (show && fab.getLayoutParams() instanceof FrameLayout.LayoutParams lp) {
-                boolean miniplayer = playerType == PlayerType.WATCH_WHILE_MINIMIZED;
-                int targetBottom = dp(decor.getContext(),
-                        miniplayer ? MARGIN_BOTTOM_DP + MINIPLAYER_CLEARANCE_DP : MARGIN_BOTTOM_DP)
-                        + EXTRA_BOTTOM_OFFSET_PX;
-                if (lp.bottomMargin != targetBottom) {
-                    lp.bottomMargin = targetBottom;
-                    fab.setLayoutParams(lp);
-                }
             }
         } catch (Exception ex) {
             Logger.printException(() -> "LibrarySearchFabPatch updateVisibility failure", ex);

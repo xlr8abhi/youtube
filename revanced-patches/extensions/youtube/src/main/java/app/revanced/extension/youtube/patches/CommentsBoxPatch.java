@@ -159,22 +159,47 @@ public class CommentsBoxPatch {
 
     /** Returns true if the comments engagement panel is currently open on any controller. */
     public static boolean isCommentsPanelOpen() {
+        return isPanelOpen(COMMENTS_PANEL_ID);
+    }
+
+    /** Returns true if the given engagement panel is currently open on any controller. */
+    public static boolean isPanelOpen(String panelId) {
         try {
             ArrayList<Object> controllers;
             synchronized (panelControllers) {
                 controllers = new ArrayList<>(panelControllers.keySet());
             }
             for (Object controller : controllers) {
-                if (isPanelOpen(controller)) return true;
+                if (isPanelOpen(controller, panelId)) return true;
             }
         } catch (Exception ignored) {
         }
         return false;
     }
 
-    private static boolean isPanelOpen(Object controller) throws Exception {
+    /** Closes the given engagement panel if it is currently open on any controller. */
+    public static boolean closePanelIfOpen(String panelId) {
+        try {
+            ArrayList<Object> controllers;
+            synchronized (panelControllers) {
+                controllers = new ArrayList<>(panelControllers.keySet());
+            }
+            for (Object controller : controllers) {
+                if (isPanelOpen(controller, panelId)) {
+                    controller.getClass().getMethod("O", String.class)
+                            .invoke(controller, panelId);
+                    return true;
+                }
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "CommentsBoxPatch closePanelIfOpen failure", ex);
+        }
+        return false;
+    }
+
+    private static boolean isPanelOpen(Object controller, String panelId) throws Exception {
         Method isOpen = controller.getClass().getMethod("I", String.class);
-        return Boolean.TRUE.equals(isOpen.invoke(controller, COMMENTS_PANEL_ID));
+        return Boolean.TRUE.equals(isOpen.invoke(controller, panelId));
     }
 
     /**
@@ -184,13 +209,10 @@ public class CommentsBoxPatch {
      */
     private static void openComments() {
         try {
-            ArrayList<Object> controllers = new ArrayList<>(panelControllers.keySet());
-            for (Object controller : controllers) {
-                if (isPanelOpen(controller)) {
-                    controller.getClass().getMethod("O", String.class)
-                            .invoke(controller, COMMENTS_PANEL_ID);
-                    return;
-                }
+            if (closePanelIfOpen(COMMENTS_PANEL_ID)) return;
+            ArrayList<Object> controllers;
+            synchronized (panelControllers) {
+                controllers = new ArrayList<>(panelControllers.keySet());
             }
             for (Object controller : controllers) {
                 Map<?, ?> panels = (Map<?, ?>) field(field(controller, "a"), "a");

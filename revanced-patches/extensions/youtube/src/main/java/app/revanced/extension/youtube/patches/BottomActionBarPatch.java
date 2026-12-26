@@ -5,9 +5,12 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
@@ -55,6 +58,7 @@ public class BottomActionBarPatch {
     private static final int SUBSCRIBED_COLOR = 0xFF888888;
     private static final String LITHO_VIEW_CLASS = "gee";
     private static final String WATCH_LIST_ID = "watch_list";
+    private static final String DESCRIPTION_PANEL_ID = "video-description-ep-identifier";
     private static final int PENDING_MAX_FRAMES = 30;
 
     private static WeakReference<View> anchor = new WeakReference<>(null);
@@ -85,6 +89,9 @@ public class BottomActionBarPatch {
     private static int top;
     private static int cachedHeightPx;
     private static int cachedTitleHeightPx;
+    private static boolean playlistOpenedByUser;
+    private static boolean wasPlaylistPanelOpen;
+    private static long lastPlaylistAutoCloseMs;
 
     /** Called with the Activity decor view so the slot can attach to the root window. */
     public static void setAnchor(Activity activity) {
@@ -186,7 +193,7 @@ public class BottomActionBarPatch {
 
             FrameLayout titleSlot = titleSlotRef.get();
             if (titleSlot == null || titleSlot.getParent() != root) {
-                titleSlot = new FrameLayout(root.getContext());
+                titleSlot = new TitleSlotFrameLayout(root.getContext());
                 titleSlot.setBackgroundColor(Color.BLACK);
                 titleSlot.setClipChildren(true);
                 root.addView(titleSlot);
@@ -218,6 +225,9 @@ public class BottomActionBarPatch {
                 }
                 attachWatchListHook(root);
                 scanWatchList();
+            } else {
+                playlistOpenedByUser = false;
+                wasPlaylistPanelOpen = false;
             }
         } catch (Exception ex) {
             Logger.printException(() -> "BottomActionBarPatch update failure", ex);
@@ -582,6 +592,7 @@ public class BottomActionBarPatch {
                 }
                 if (slot.getVisibility() == View.VISIBLE) {
                     hidePlaylistPill(slot);
+                    enforcePlaylistDefaultClosed(slot.getRootView());
                     styleSlot(slot);
                 }
                 return true;
@@ -674,12 +685,89 @@ public class BottomActionBarPatch {
         return null;
     }
 
+    private static void enforcePlaylistDefaultClosed(View root) {
+        View panel = findPlaylistPanel(root);
+        if (panel != null) {
+            wasPlaylistPanelOpen = true;
+            if (!playlistOpenedByUser) {
+                long now = SystemClock.uptimeMillis();
+                if (now - lastPlaylistAutoCloseMs > 250L) {
+                    View close = findById(panel, "close_button");
+                    if (close != null) {
+                        lastPlaylistAutoCloseMs = now;
+                        close.performClick();
+                    }
+                }
+            }
+        } else if (wasPlaylistPanelOpen) {
+            wasPlaylistPanelOpen = false;
+            playlistOpenedByUser = false;
+        }
+    }
+
     private static void togglePlaylist(View root) {
         View panel = findPlaylistPanel(root);
-        View target = panel != null
-                ? findById(panel, "close_button")
-                : findById(root, "playlist_entry_point_container");
-        if (target != null) target.performClick();
+        if (panel != null) {
+            playlistOpenedByUser = false;
+            View close = findById(panel, "close_button");
+            if (close != null) close.performClick();
+        } else {
+            playlistOpenedByUser = true;
+            wasPlaylistPanelOpen = false;
+            View entry = findById(root, "playlist_entry_point_container");
+            if (entry != null) entry.performClick();
+        }
+    }
+
+    /**
+     * Title/metadata container that lets taps pass through to YouTube's Litho view to open the
+     * description drawer, and intercepts taps when the description drawer is already open to
+     * close it.
+     */
+    private static final class TitleSlotFrameLayout extends FrameLayout {
+        private final int touchSlop;
+        private float downX;
+        private float downY;
+        private boolean interceptingClose;
+
+        TitleSlotFrameLayout(Context context) {
+            super(context);
+            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN
+                    && CommentsBoxPatch.isPanelOpen(DESCRIPTION_PANEL_ID)) {
+                interceptingClose = true;
+                downX = ev.getX();
+                downY = ev.getY();
+                return true;
+            }
+            return super.onInterceptTouchEvent(ev);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (!interceptingClose) {
+                return super.onTouchEvent(ev);
+            }
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    interceptingClose = false;
+                    if (Math.hypot(ev.getX() - downX, ev.getY() - downY) <= touchSlop) {
+                        CommentsBoxPatch.closePanelIfOpen(DESCRIPTION_PANEL_ID);
+                    }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    interceptingClose = false;
+                    return true;
+                default:
+                    return true;
+            }
+        }
     }
 
     private static ImageView createInlineIconButton(Context context, String drawableName,

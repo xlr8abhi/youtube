@@ -2,7 +2,10 @@ package app.revanced.extension.youtube.swipecontrols.controller.gesture.core
 
 import android.view.GestureDetector
 import android.view.MotionEvent
+import app.revanced.extension.youtube.patches.VideoInformation
 import app.revanced.extension.youtube.swipecontrols.SwipeControlsHostActivity
+import kotlin.math.abs
+import kotlin.math.max
 
 /**
  * the common base of all [GestureController] classes.
@@ -31,12 +34,28 @@ abstract class BaseGestureController(
      * the main gesture detector that powers everything
      */
     @Suppress("LeakingThis")
-    protected val detector = GestureDetector(controller, this)
+    protected val detector = GestureDetector(controller, this).apply {
+        setIsLongpressEnabled(controller.config.shouldEnablePressToSwipe)
+    }
 
     /**
      * were downstream event cancelled already? used in [onScroll]
      */
     private var didCancelDownstream = false
+
+    /**
+     * did [onSwipe] consume at least one scroll event in the current gesture?
+     */
+    protected var didConsumeSwipe = false
+
+    private var isSeeking = false
+    private var lastSeekX = 0f
+    private var lastSeekEventTimeMs = 0L
+    private var smoothedSpeedDpPerSec = 0f
+    private var seekOffsetMs = 0f
+    private var seekStartTimeMs = 0L
+    private var seekVideoLengthMs = 0L
+    private var seekTargetTimeMs = 0L
 
     override fun submitTouchEvent(motionEvent: MotionEvent): Boolean {
         // ignore if swipe is disabled
@@ -64,7 +83,15 @@ abstract class BaseGestureController(
         }
 
         // recycle the copy
+        val isDownOutsideVerticalZone =
+            me.actionMasked == MotionEvent.ACTION_DOWN && !isInVerticalSwipeZone(me)
         me.recycle()
+
+        // Let ACTION_DOWN in the middle region pass through to YouTube so native
+        // vertical maximize/minimize gestures continue to work.
+        if (isDownOutsideVerticalZone) {
+            return false
+        }
 
         // do not consume dropped events
         // or events outside of any swipe zone
@@ -77,9 +104,61 @@ abstract class BaseGestureController(
      * @param motionEvent the motion event
      */
     open fun onUp(motionEvent: MotionEvent) {
+        finishHorizontalSeek(motionEvent.action == MotionEvent.ACTION_UP)
         didCancelDownstream = false
+        didConsumeSwipe = false
         resetSwipe()
         resetScroller()
+    }
+
+    protected fun updateHorizontalSeek(from: MotionEvent, to: MotionEvent): Boolean {
+        val density = controller.resources.displayMetrics.density.coerceAtLeast(1f)
+        if (!isSeeking) {
+            val length = VideoInformation.getVideoLength()
+            if (length <= 0L) return false
+            isSeeking = true
+            lastSeekX = to.x
+            lastSeekEventTimeMs = to.eventTime
+            smoothedSpeedDpPerSec = BASE_SPEED_DP_PER_SEC
+            seekOffsetMs = 0f
+            seekStartTimeMs = VideoInformation.getVideoTime().coerceIn(0L, length)
+            seekVideoLengthMs = length
+            seekTargetTimeMs = seekStartTimeMs
+        } else {
+            val deltaDp = (to.x - lastSeekX) / density
+            val dtMs = max(1L, to.eventTime - lastSeekEventTimeMs)
+            lastSeekX = to.x
+            lastSeekEventTimeMs = to.eventTime
+
+            val instantSpeedDpPerSec = abs(deltaDp) / (dtMs / 1000f)
+            smoothedSpeedDpPerSec = smoothedSpeedDpPerSec * 0.65f + instantSpeedDpPerSec * 0.35f
+            val speedFactor = (smoothedSpeedDpPerSec / BASE_SPEED_DP_PER_SEC).coerceIn(0.5f, 10f)
+            val msPerDp = BASE_MS_PER_DP * speedFactor
+
+            seekOffsetMs = (seekOffsetMs + deltaDp * msPerDp)
+                .coerceIn(-seekStartTimeMs.toFloat(), (seekVideoLengthMs - seekStartTimeMs).toFloat())
+            seekTargetTimeMs = (seekStartTimeMs + seekOffsetMs.toLong()).coerceIn(0L, seekVideoLengthMs)
+        }
+        controller.overlay.onSeekChanged(
+            seekTargetTimeMs - seekStartTimeMs,
+            seekTargetTimeMs,
+            seekVideoLengthMs,
+        )
+        return true
+    }
+
+    private fun finishHorizontalSeek(commit: Boolean) {
+        if (!isSeeking) return
+        val target = seekTargetTimeMs
+        isSeeking = false
+        if (commit && seekVideoLengthMs > 0L) {
+            VideoInformation.seekTo(target)
+        }
+    }
+
+    private companion object {
+        const val BASE_SPEED_DP_PER_SEC = 150f
+        const val BASE_MS_PER_DP = 90f
     }
 
     override fun onScroll(
@@ -103,6 +182,9 @@ abstract class BaseGestureController(
                 distanceX.toDouble(),
                 distanceY.toDouble(),
             )
+            if (consumed) {
+                didConsumeSwipe = true
+            }
 
             // if the swipe was consumed, cancel downstream events once
             if (consumed && !didCancelDownstream) {
@@ -132,6 +214,11 @@ abstract class BaseGestureController(
      * @return is the event in any active swipe zone?
      */
     abstract fun isInSwipeZone(motionEvent: MotionEvent): Boolean
+
+    /**
+     * check if provided motion event is in a vertical (volume/brightness) swipe zone.
+     */
+    open fun isInVerticalSwipeZone(motionEvent: MotionEvent): Boolean = false
 
     /**
      * check if a touch event should be dropped.

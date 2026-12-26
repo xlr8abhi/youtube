@@ -21,22 +21,21 @@ class PressToSwipeController(
     private var isInSwipeSession = false
 
     override val shouldForceInterceptEvents: Boolean
-        get() = currentSwipe == SwipeDetector.SwipeDirection.VERTICAL && isInSwipeSession
+        get() = isInSwipeSession && didConsumeSwipe && (
+            currentSwipe == SwipeDetector.SwipeDirection.VERTICAL ||
+                currentSwipe == SwipeDetector.SwipeDirection.HORIZONTAL
+            )
 
     override fun shouldDropMotion(motionEvent: MotionEvent): Boolean = false
 
-    override fun isInSwipeZone(motionEvent: MotionEvent): Boolean {
-        val inVolumeZone = if (controller.config.enableVolumeControls) {
-            (motionEvent.toPoint() in controller.zones.volume)
-        } else {
-            false
-        }
-        val inBrightnessZone = if (controller.config.enableBrightnessControl) {
-            (motionEvent.toPoint() in controller.zones.brightness)
-        } else {
-            false
-        }
+    override fun isInSwipeZone(motionEvent: MotionEvent): Boolean =
+        motionEvent.toPoint() in controller.zones.playerArea
 
+    override fun isInVerticalSwipeZone(motionEvent: MotionEvent): Boolean {
+        val inVolumeZone = controller.config.enableVolumeControls &&
+            (motionEvent.toPoint() in controller.zones.volume)
+        val inBrightnessZone = controller.config.enableBrightnessControl &&
+            (motionEvent.toPoint() in controller.zones.brightness)
         return inVolumeZone || inBrightnessZone
     }
 
@@ -61,16 +60,24 @@ class PressToSwipeController(
         distanceX: Double,
         distanceY: Double,
     ): Boolean {
-        // cancel if not in swipe session or vertical
-        if (!isInSwipeSession || currentSwipe != SwipeDetector.SwipeDirection.VERTICAL) return false
-        return when (from.toPoint()) {
-            in controller.zones.volume -> {
-                scrollVolume(distanceY)
-                true
-            }
-            in controller.zones.brightness -> {
-                scrollBrightness(distanceY)
-                true
+        if (!isInSwipeSession) return false
+        return when (currentSwipe) {
+            SwipeDetector.SwipeDirection.HORIZONTAL ->
+                if (from.toPoint() in controller.zones.playerArea) {
+                    updateHorizontalSeek(from, to)
+                } else {
+                    false
+                }
+            SwipeDetector.SwipeDirection.VERTICAL -> when (from.toPoint()) {
+                in controller.zones.volume -> {
+                    scrollVolume(distanceY)
+                    true
+                }
+                in controller.zones.brightness -> {
+                    scrollBrightness(distanceY)
+                    true
+                }
+                else -> false
             }
             else -> false
         }
