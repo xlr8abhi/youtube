@@ -253,6 +253,11 @@ public final class VideoInformation {
             final long videoTime = getVideoTime();
             final long videoLength = getVideoLength();
 
+            if (ClipRecordPatch.isRecording()
+                    && (seekTime < ClipRecordPatch.getClipStartTimeMs() || seekTime < videoTime)) {
+                return false;
+            }
+
             // Prevent issues such as play/ pause button or autoplay not working.
             final long adjustedSeekTime = Math.min(seekTime, videoLength - 250);
             if (videoTime <= seekTime && videoTime >= adjustedSeekTime) {
@@ -304,6 +309,9 @@ public final class VideoInformation {
      */
     public static void seekToRelative(long seekTime) {
         Utils.verifyOnMainThread();
+        if (ClipRecordPatch.isRecording() && seekTime < 0) {
+            return;
+        }
         try {
             Logger.printDebug(() -> "Seeking relative to: " + seekTime);
 

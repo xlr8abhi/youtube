@@ -2,6 +2,7 @@ package app.revanced.extension.youtube.swipecontrols.controller.gesture.core
 
 import android.view.GestureDetector
 import android.view.MotionEvent
+import app.revanced.extension.youtube.patches.ClipRecordPatch
 import app.revanced.extension.youtube.patches.VideoInformation
 import app.revanced.extension.youtube.swipecontrols.SwipeControlsHostActivity
 import kotlin.math.abs
@@ -135,8 +136,9 @@ abstract class BaseGestureController(
             val speedFactor = (smoothedSpeedDpPerSec / BASE_SPEED_DP_PER_SEC).coerceIn(0.5f, 10f)
             val msPerDp = BASE_MS_PER_DP * speedFactor
 
+            val minOffset = if (ClipRecordPatch.isRecording()) 0f else -seekStartTimeMs.toFloat()
             seekOffsetMs = (seekOffsetMs + deltaDp * msPerDp)
-                .coerceIn(-seekStartTimeMs.toFloat(), (seekVideoLengthMs - seekStartTimeMs).toFloat())
+                .coerceIn(minOffset, (seekVideoLengthMs - seekStartTimeMs).toFloat())
             seekTargetTimeMs = (seekStartTimeMs + seekOffsetMs.toLong()).coerceIn(0L, seekVideoLengthMs)
         }
         controller.overlay.onSeekChanged(

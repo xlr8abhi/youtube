@@ -33,6 +33,7 @@ private val copyVideoURLResourcePatch = resourcePatch {
                 resourceDirectoryName = "drawable",
                 "revanced_yt_copy.xml",
                 "revanced_yt_copy_timestamp.xml",
+                "revanced_yt_clip_record.xml",
             ),
         )
 
@@ -67,6 +68,7 @@ val copyVideoURLPatch = bytecodePatch(
         val buttonsDescriptors = listOf(
             "$extensionPlayerPackage/CopyVideoURLButton;",
             "$extensionPlayerPackage/CopyVideoURLTimestampButton;",
+            "$extensionPlayerPackage/ClipRecordButton;",
         )
 
         buttonsDescriptors.forEach { descriptor ->
