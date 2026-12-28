@@ -1,5 +1,36 @@
 # Custom YouTube ReVanced (One-Handed & Personalized UI Build)
 
+## Screenshots
+
+| Bottom player | Comments above the player | Clip recording | Floating search button | Library search |
+|:---:|:---:|:---:|:---:|:---:|
+| <img src="screenshots/bottom-player.jpg" alt="Bottom player" width="180"> | <img src="screenshots/comments.jpg" alt="Comments above the player" width="180"> | <img src="screenshots/clip-recording.jpg" alt="Clip recording" width="180"> | <img src="screenshots/search-results.jpg" alt="Floating search button" width="180"> | <img src="screenshots/library-search.jpg" alt="Library search" width="180"> |
+
+## Features
+
+**One-handed layout**
+* Video player at the bottom of the watch page, with a fixed height
+* Action strip pinned below the player
+* Comments opened from the player controls
+* Portrait swipe and seek controls, and a portrait orientation lock
+* Floating search button on Library and search results
+* Navigation bar hidden
+
+**Player and actions**
+* Top quality button
+* Clip recording, saved as MP4 to Downloads
+* Playlist button, with the playlist closed by default
+* Direct unsubscribe (matches the English label)
+
+**Less clutter**
+* Video-only watch recommendations
+* Client-side "Don't recommend channel"
+* YouTube's comments and download buttons removed from the action strip
+
+See [DEVELOPING.md](DEVELOPING.md) for build commands, known issues and fixes.
+
+---
+
 ## 1. What We Are Doing
 We are building a **personalized, one-handed-friendly version of the official YouTube Android app** by combining ReVanced's existing open-source patches (ad-blocking, shorts disabled, SponsorBlock, background play etc.) with our own **custom Kotlin/Java UI patches**.
 
